@@ -142,17 +142,17 @@ param_grid = {
     # NOTE: in this implementation, L1 values are applied to all quantiles
     # for a given MultipleQuantileRegressor. We may want more flexibility in the future.
     "quantile_regressor": [
-        QuantileRegressor(solver="highs", alpha=0.001),  # solver="highs" is default
-        QuantileRegressor(solver="highs", alpha=0.01),
-        QuantileRegressor(solver="highs", alpha=0.1),
-        QuantileRegressor(solver="highs", alpha=1),
-        QuantileRegressor(solver="highs", alpha=5),
+        QuantileRegressor(solver="highs-ipm", alpha=0.001),  # "highs-ipm" chosen for speed
+        QuantileRegressor(solver="highs-ipm", alpha=0.01),
+        QuantileRegressor(solver="highs-ipm", alpha=0.1),
+        QuantileRegressor(solver="highs-ipm", alpha=1),
+        QuantileRegressor(solver="highs-ipm", alpha=5),
     ]
 }
 
 # Instantiate model object
 model = MultipleQuantileRegressor(
-    quantile_regressor=QuantileRegressor(solver="highs", alpha=1),
+    quantile_regressor=QuantileRegressor(solver="highs-ipm", alpha=1),
     # Define quantiles (also coincidentally called `alpha` by skpro)
     alpha_name="quantile",
     alpha=[0.20, 0.5, 0.80],

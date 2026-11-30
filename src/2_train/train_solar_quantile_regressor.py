@@ -114,13 +114,13 @@ param_grid = {
     # simplicity of the model and use of just one feature. This grid object is
     # set up for compatibility if we add more complexity in the future.
     "quantile_regressor": [
-        QuantileRegressor(solver="highs", alpha=0),  # solver="highs" is default
+        QuantileRegressor(solver="highs-ipm", alpha=0),  # "highs-ipm" chosen for speed
     ]
 }
 
 # Instantiate model object
 model = MultipleQuantileRegressor(
-    quantile_regressor=QuantileRegressor(solver="highs", alpha=0),
+    quantile_regressor=QuantileRegressor(solver="highs-ipm", alpha=0),
     # Define quantiles (also coincidentally called `alpha` by skpro)
     alpha_name="quantile",
     alpha=[0.20, 0.5, 0.80],
