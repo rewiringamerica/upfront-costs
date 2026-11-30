@@ -79,7 +79,7 @@ column_renaming_dict = {
     "total_living_floor_area_sq_ft": "square_footage",
     "total_project_cost_dollars": "project_cost_raw",
     "duct_replacement": "had_duct_replacement",
-    "panel_upgrade": "had_panel_upgrade",
+    "electrical_service_upgrade": "had_panel_upgrade",
 }
 
 cost_techcleanca = (
