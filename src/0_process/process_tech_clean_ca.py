@@ -31,6 +31,12 @@ from pyspark.sql.types import StringType
 # internal
 from dmlutils import data_cleaning_utils as dcutil
 from dmlutils import hashutils, sparkdb
+from dmlutils.constants import (
+    SEER_TO_SEER2_DUCTED,
+    SEER_TO_SEER2_DUCTLESS,
+    HSPF_TO_HSPF2_DUCTED,
+    HSPF_TO_HSPF2_DUCTLESS,
+)
 
 import src.globals as G
 from src import util
@@ -108,6 +114,26 @@ cost_techcleanca = (
     )
     # Create city_state combo
     .withColumn("city_state", F.concat(F.initcap(F.col("city")), F.lit(", "), F.lit("CA")))
+    # NOTE: some more modern projects use HSPF2/SEER2 in place of HSPF/SEER.
+    # Standardize to HSPF/SEER.
+    .withColumn(
+        "hspf_region_iv",
+        F.coalesce(
+            F.col("hspf_region_iv"),
+            F.when(F.col("ducted"), F.col("hspf2_region_iv") / HSPF_TO_HSPF2_DUCTED).when(
+                ~F.col("ducted"), F.col("hspf2_region_iv") / HSPF_TO_HSPF2_DUCTLESS
+            ),
+        ),
+    )
+    .withColumn(
+        "seer",
+        F.coalesce(
+            F.col("seer"),
+            F.when(F.col("ducted"), F.col("seer2") / SEER_TO_SEER2_DUCTED).when(
+                ~F.col("ducted"), F.col("seer2") / SEER_TO_SEER2_DUCTLESS
+            ),
+        ),
+    )
 )
 
 # Replace null values
