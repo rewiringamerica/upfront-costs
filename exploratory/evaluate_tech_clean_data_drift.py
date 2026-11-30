@@ -10,7 +10,8 @@
 # MAGIC 2. **Current model on new data**: how does the production model `ashp_model_v1.5.1` perform on new TECH Clean
 # MAGIC    projects (none of which it saw during training)?
 # MAGIC 3. **`ashp_model_v1.6.0_all_data`**: logged metrics for the model trained on all data, including the new batch.
-# MAGIC 4. **`ashp_model_v1.6.0_recent_data`**: logged metrics for the model trained on projects from 2023 onward.
+# MAGIC 4. **`ashp_model_v1.6.0_recent_data`**: logged metrics for the model trained on TECH Clean projects from 2023
+# MAGIC    onward plus MassSave projects from 2017 onward.
 # MAGIC 5. **Like-for-like comparison**: the logged metrics in (3) and (4) come from different random holdouts, so we
 # MAGIC    rebuild each model's holdout and score every model on the *same* held-out new projects.
 # MAGIC
@@ -70,10 +71,12 @@ MODE = dbutils.widgets.get("mode")
 # Projects starting on/after this date are "new" (this was the date of the previous TECH Clean pull)
 CUTOFF_DATE = pd.Timestamp("2024-03-19")
 
-# `ashp_model_v1.6.0_recent_data` was trained on projects started since this year. We assume the filter was
-# `year >= 2023` on the training features table. Section 5 checks that we rebuild its holdout exactly; if that check
-# fails, update `filter_recent_training_data()` to match the filter used in training.
-RECENT_TRAINING_START_YEAR = 2023
+# `ashp_model_v1.6.0_recent_data` was trained on TECH Clean projects since 2023 plus MassSave projects since 2017
+# (MassSave is all pre-2023, but is kept for geographic diversity and to hedge against TECH Clean-specific biases).
+# We assume the filter is on the `year` column of the training features table. Section 5 checks that we rebuild its
+# holdout exactly; if that check fails, update `filter_recent_training_data()` to match the filter used in training.
+RECENT_TECH_CLEAN_START_YEAR = 2023
+RECENT_MASS_SAVE_START_YEAR = 2017
 
 EXPERIMENT_NAME = "/Shared/upfront_cost_ashp_model"
 V151_RUN_NAME = "ashp_model_v1.5.1"
@@ -190,9 +193,13 @@ def filter_recent_training_data(pdf: pd.DataFrame) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        Rows from `RECENT_TRAINING_START_YEAR` onward.
+        TECH Clean rows from `RECENT_TECH_CLEAN_START_YEAR` onward and MassSave (all other programs) rows from
+        `RECENT_MASS_SAVE_START_YEAR` onward, in their original order.
     """
-    return pdf[pd.to_numeric(pdf["year"]) >= RECENT_TRAINING_START_YEAR]
+    year = pd.to_numeric(pdf["year"])
+    is_tech = pdf["program"] == "techclean_ca"
+    keep = (is_tech & (year >= RECENT_TECH_CLEAN_START_YEAR)) | (~is_tech & (year >= RECENT_MASS_SAVE_START_YEAR))
+    return pdf[keep]
 
 
 def compute_metrics(y_true, y_pred, lower=None, upper=None) -> dict:
@@ -948,8 +955,9 @@ show_logged_run(v160_all)
 # MAGIC %md
 # MAGIC ## 4. `ashp_model_v1.6.0_recent_data`: Logged Metrics
 # MAGIC
-# MAGIC Trained only on projects started since 2023-01-01 (so TECH Clean only, no MassSave). Metrics are on its own
-# MAGIC random 20% holdout of 2023+ projects.
+# MAGIC Trained on TECH Clean projects from 2023 onward plus MassSave projects from 2017 onward. MassSave data is all
+# MAGIC pre-2023, but is kept for geographic diversity and to hedge against biases in TECH Clean. Metrics are on its own
+# MAGIC random 20% holdout of that filtered data (2023+ TECH Clean and 2017+ MassSave).
 
 # COMMAND ----------
 
@@ -962,8 +970,8 @@ show_logged_run(v160_recent)
 # MAGIC #### Logged metrics side by side
 # MAGIC
 # MAGIC **These are not directly comparable.** Each model is scored on a different holdout (v1.5.1: a 2024 mix of
-# MAGIC MassSave + TECH Clean; v1.6.0 all data: a mix of MassSave + all TECH Clean; v1.6.0 recent: 2023+ TECH
-# MAGIC Clean only), and v1.5.1's numbers are in older PPI dollars. Section 5 gives the like-for-like comparison.
+# MAGIC MassSave + TECH Clean; v1.6.0 all data: a mix of MassSave + all TECH Clean; v1.6.0 recent: a mix of 2017+
+# MAGIC MassSave + 2023+ TECH Clean), and v1.5.1's numbers are in older PPI dollars. Section 5 gives the like-for-like comparison.
 
 # COMMAND ----------
 
