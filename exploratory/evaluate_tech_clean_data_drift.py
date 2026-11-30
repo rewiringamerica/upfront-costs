@@ -98,10 +98,10 @@ SPLIT_RANDOM_STATE = 42
 MASS = "MassSave (all old)"
 TECH_OLD = "TECH Clean, started < 2024-03-19"
 TECH_NEW = "TECH Clean, started >= 2024-03-19"
-GROUP_ORDER = [MASS, TECH_OLD, TECH_NEW]
+GROUP_ORDER = [TECH_OLD, TECH_NEW]  # groups compared in the data drift section
 
 # Fixed categorical colors: color follows the entity across every chart
-GROUP_COLORS = {TECH_OLD: "#257de0", TECH_NEW: "#f47230", MASS: "#00b894"}
+GROUP_COLORS = {TECH_OLD: "#257de0", TECH_NEW: "#f47230"}
 MODEL_COLORS = {V151_RUN_NAME: "#257de0", V160_ALL_RUN_NAME: "#f47230", V160_RECENT_RUN_NAME: "#00b894"}
 
 sns.set_theme(style="whitegrid", rc={"axes.edgecolor": "#cccccc", "grid.color": "#ebebeb"})
@@ -523,19 +523,18 @@ display(
 # MAGIC %md
 # MAGIC ## 1. Data Drift: New vs. Old Projects
 # MAGIC
-# MAGIC "Old" data is everything that started before 2024-03-19: older TECH Clean projects plus all MassSave projects.
-# MAGIC We split it into those two groups because MassSave is a different program in a different market, so mixing
-# MAGIC it in would hide TECH Clean-specific drift. **The TECH Clean old vs. new comparison is the main one.**
+# MAGIC We compare TECH Clean projects that started before 2024-03-19 ("old") with those that started on/after it
+# MAGIC ("new"). MassSave projects are all old and come from a different program in a different market, so they are
+# MAGIC left out of this section.
 # MAGIC
 # MAGIC Distributions use rows inside the training script's square footage and cost ranges, but keep rows with missing
 # MAGIC features, so we can see missingness separately.
 
 # COMMAND ----------
 
-# Converted, in-range rows (no `dropna`), used for distribution comparisons
+# Converted, in-range TECH Clean rows (no `dropna`), used for distribution comparisons
 drift_pd = filter_like_training(convert_like_training(ashp_raw_pd))
 drift_pd = drift_pd[drift_pd["group"].isin(GROUP_ORDER)]
-tech_drift_pd = drift_pd[drift_pd["group"].isin([TECH_OLD, TECH_NEW])]
 
 # Row counts at each stage of the training preprocessing, by group
 features_for_counts = NUMERIC_FEATURES + BOOLEAN_FEATURES
@@ -635,10 +634,11 @@ display(missingness.round(1).reset_index(names="feature"))
 # COMMAND ----------
 
 for column in BOOLEAN_FEATURES:
-    raw_values = ashp_raw_pd[column].astype("object").where(ashp_raw_pd[column].notna(), "<null>").astype(str)
+    tech_raw = ashp_raw_pd[ashp_raw_pd["group"].isin(GROUP_ORDER)]
+    raw_values = tech_raw[column].astype("object").where(tech_raw[column].notna(), "<null>").astype(str)
     print(f"Raw values of `{column}` (% of rows in each group):")
     display(
-        pd.crosstab(raw_values, ashp_raw_pd["group"], normalize="columns")
+        pd.crosstab(raw_values, tech_raw["group"], normalize="columns")
         .reindex(columns=GROUP_ORDER)
         .mul(100)
         .round(1)
@@ -712,38 +712,32 @@ plt.show()
 # MAGIC %md
 # MAGIC ### 1e. Drift statistics
 # MAGIC
-# MAGIC For each variable, we compare new TECH Clean projects against (a) old TECH Clean projects and (b) all old
-# MAGIC projects. KS = two-sample Kolmogorov-Smirnov statistic (0 = identical distributions, 1 = no overlap).
-# MAGIC PSI < 0.1 is stable, 0.1-0.25 is a moderate shift, > 0.25 is a large shift. With thousands of rows, KS
-# MAGIC p-values are nearly always tiny, so focus on the size of the shift (KS statistic, PSI, median shift)
-# MAGIC rather than significance.
+# MAGIC For each variable, we compare new TECH Clean projects against old TECH Clean projects. KS = two-sample
+# MAGIC Kolmogorov-Smirnov statistic (0 = identical distributions, 1 = no overlap). PSI < 0.1 is stable, 0.1-0.25
+# MAGIC is a moderate shift, > 0.25 is a large shift. With thousands of rows, KS p-values are nearly always tiny, so
+# MAGIC focus on the size of the shift (KS statistic, PSI, median shift) rather than significance.
 
 # COMMAND ----------
 
+old_rows = drift_pd[drift_pd["group"] == TECH_OLD]
 new_rows = drift_pd[drift_pd["group"] == TECH_NEW]
-references = {
-    "vs TECH old": drift_pd[drift_pd["group"] == TECH_OLD],
-    "vs all old": drift_pd[drift_pd["group"].isin([TECH_OLD, MASS])],
-}
 drift_rows = []
 for column in dist_cols + BOOLEAN_FEATURES:
-    for reference_name, reference in references.items():
-        ref_values, new_values = reference[column].dropna(), new_rows[column].dropna()
-        ks = stats.ks_2samp(ref_values, new_values)
-        drift_rows.append(
-            {
-                "variable": column,
-                "comparison": reference_name,
-                "old_median": ref_values.median(),
-                "new_median": new_values.median(),
-                "old_mean": ref_values.mean(),
-                "new_mean": new_values.mean(),
-                "pct_change_mean": (new_values.mean() / ref_values.mean() - 1) * 100,
-                "ks_stat": ks.statistic,
-                "ks_pvalue": ks.pvalue,
-                "psi": population_stability_index(ref_values, new_values),
-            }
-        )
+    old_values, new_values = old_rows[column].dropna(), new_rows[column].dropna()
+    ks = stats.ks_2samp(old_values, new_values)
+    drift_rows.append(
+        {
+            "variable": column,
+            "old_median": old_values.median(),
+            "new_median": new_values.median(),
+            "old_mean": old_values.mean(),
+            "new_mean": new_values.mean(),
+            "pct_change_mean": (new_values.mean() / old_values.mean() - 1) * 100,
+            "ks_stat": ks.statistic,
+            "ks_pvalue": ks.pvalue,
+            "psi": population_stability_index(old_values, new_values),
+        }
+    )
 drift_stats = pd.DataFrame(drift_rows)
 display(drift_stats.round(3))
 
@@ -796,7 +790,7 @@ display(pd.DataFrame(ols_rows).T.round(1).reset_index(names="term"))
 # COMMAND ----------
 
 county_share = (
-    pd.crosstab(tech_drift_pd["county_geoid"], tech_drift_pd["group"], normalize="columns")
+    pd.crosstab(drift_pd["county_geoid"], drift_pd["group"], normalize="columns")
     .mul(100)
     .reindex(columns=[TECH_OLD, TECH_NEW])
 )
