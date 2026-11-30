@@ -49,11 +49,6 @@ RELEASE_VERSION = util.get_release_version()
 
 # COMMAND ----------
 
-# paths
-PRICING_RAW_DATA_FPATH = G.RAW_DATA_FPATH / "pricing"
-
-# COMMAND ----------
-
 # MAGIC %md ### Load Data
 
 # COMMAND ----------
