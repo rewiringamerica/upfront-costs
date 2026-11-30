@@ -4,7 +4,7 @@
 # MAGIC # Process TECH Clean CA Pricing Data
 # MAGIC
 # MAGIC ### Goal
-# MAGIC Process pricing data from TECH Clean CA (most recent pull was 11/19/2026)
+# MAGIC Process pricing data from TECH Clean CA (most recent pull from TECH was 11/19/2026, at which point TECH had last updated its data 10/20/2026)
 # MAGIC for use in upfront cost model training.
 # MAGIC
 # MAGIC ### Process
