@@ -7,31 +7,30 @@
 # MAGIC This notebook asks:
 # MAGIC 1. **Data drift**: how do projects starting on/after 2024-03-19 ("new") differ from projects starting before
 # MAGIC    2024-03-19 ("old")?
-# MAGIC 2. **Current model on new data**: how does the production model `ashp_model_v1.5.1` perform on new TECH Clean
-# MAGIC    projects (none of which it saw during training)?
-# MAGIC 3. **`ashp_model_v1.6.0_all_data`**: logged metrics for the model trained on all data, including the new batch.
-# MAGIC 4. **`ashp_model_v1.6.0_recent_data`**: logged metrics for the model trained on TECH Clean projects from 2023
-# MAGIC    onward plus MassSave projects from 2017 onward.
-# MAGIC 5. **Like-for-like comparison**: the logged metrics in (3) and (4) come from different random holdouts, so we
-# MAGIC    rebuild each model's holdout and score every model on the *same* held-out new projects.
+# MAGIC 2. **Model performance on new data**: on one shared test set of new TECH Clean projects, how do these
+# MAGIC    models compare?
+# MAGIC    - `ashp_model_v1.5.1`: the production model, trained on the previous pull.
+# MAGIC    - **v1.6.0 all data**: retrained here on all data, including the new batch.
+# MAGIC    - **v1.6.0 recent data**: retrained here on TECH Clean projects from 2023 onward plus MassSave projects
+# MAGIC      from 2017 onward.
+# MAGIC
+# MAGIC   We train the v1.6.0 candidates here instead of using their logged MLflow runs, so we control the split
+# MAGIC   and no test project is in any model's training data. Logged MLflow metrics are not used.
 # MAGIC
 # MAGIC ### Metrics
-# MAGIC We use the same definitions `src/modeling_util.ModelHelper` uses for logged metrics, so the numbers here match
-# MAGIC what is logged in MLflow:
-# MAGIC - **MAE**: *median* absolute error (`sklearn.metrics.median_absolute_error`). This is what is logged as `val_mae`.
+# MAGIC We use the same definitions as `src/modeling_util.ModelHelper`:
+# MAGIC - **MAE**: *median* absolute error (`sklearn.metrics.median_absolute_error`).
 # MAGIC - **MDAPE**: median absolute percentage error.
 # MAGIC - **RMSE**: root mean squared error.
 # MAGIC
-# MAGIC Where useful, we also report the median signed error (actual - predicted; positive means the model
-# MAGIC under-predicts) and how often the actual cost falls inside the predicted 20th-80th percentile band
-# MAGIC (60% for a calibrated model).
+# MAGIC We also report the median signed error (actual - predicted; positive means the model under-predicts) and how
+# MAGIC often the actual cost falls inside the predicted 20th-80th percentile band (60% for a calibrated model).
 # MAGIC
 # MAGIC ### Inputs
 # MAGIC - `processed.upfront_costs.ashp_training_features` (this branch, via `MODE`)
 # MAGIC - `processed.upfront_costs.techcleanca` (this branch, via `MODE`): used for exact project start dates
 # MAGIC - `processed.upfront_costs.ashp_training_features` (production): used for the PPI basis of v1.5.1
-# MAGIC - MLflow experiment `/Shared/upfront_cost_ashp_model`: runs `ashp_model_v1.5.1`, `ashp_model_v1.6.0_all_data`,
-# MAGIC   `ashp_model_v1.6.0_recent_data`
+# MAGIC - MLflow experiment `/Shared/upfront_cost_ashp_model`: run `ashp_model_v1.5.1`
 
 # COMMAND ----------
 
@@ -48,8 +47,10 @@ import pyspark.sql.functions as F
 import seaborn as sns
 from mlflow.tracking import MlflowClient
 from scipy import stats
-from sklearn.metrics import mean_squared_error, median_absolute_error
-from sklearn.model_selection import train_test_split
+from sklearn.linear_model import QuantileRegressor
+from sklearn.metrics import make_scorer, mean_squared_error, median_absolute_error
+from sklearn.model_selection import RandomizedSearchCV
+from skpro.regression.multiquantile import MultipleQuantileRegressor
 
 from dmlutils import sparkdb
 
@@ -71,28 +72,47 @@ MODE = dbutils.widgets.get("mode")
 # Projects starting on/after this date are "new" (this was the date of the previous TECH Clean pull)
 CUTOFF_DATE = pd.Timestamp("2024-03-19")
 
-# `ashp_model_v1.6.0_recent_data` was trained on TECH Clean projects since 2023 plus MassSave projects since 2017
-# (MassSave is all pre-2023, but is kept for geographic diversity and to hedge against TECH Clean-specific biases).
-# We assume the filter is on the `year` column of the training features table. Section 5 checks that we rebuild its
-# holdout exactly; if that check fails, update `filter_recent_training_data()` to match the filter used in training.
+# The "recent data" candidate trains on TECH Clean projects since 2023 plus MassSave projects since 2017 (MassSave
+# is all pre-2023, but is kept for geographic diversity and to hedge against TECH Clean-specific biases). The filter
+# is on the `year` column of the training features table.
 RECENT_TECH_CLEAN_START_YEAR = 2023
 RECENT_MASS_SAVE_START_YEAR = 2017
 
 EXPERIMENT_NAME = "/Shared/upfront_cost_ashp_model"
 V151_RUN_NAME = "ashp_model_v1.5.1"
-V160_ALL_RUN_NAME = "ashp_model_v1.6.0_all_data"
-V160_RECENT_RUN_NAME = "ashp_model_v1.6.0_recent_data"
+
+# Model labels used in tables and charts
+V151 = "v1.5.1 (production)"
+V160_ALL = "v1.6.0 all data"
+V160_RECENT = "v1.6.0 recent data"
 
 # PPI basis that v1.5.1's training targets were adjusted to. `None` means read it from the production
-# training features table (see Section 2). Set it here to override.
+# training features table (see Section 3b). Set it here to override.
 V151_PPI_BASIS_OVERRIDE = None
 
 # Training setup, mirrored from `src/2_train/train_ashp_quantile_regressor.py` and `ModelHelper`
 TARGET = "project_cost_adjusted"
 BOOLEAN_FEATURES = ["ducted", "had_duct_replacement", "had_panel_upgrade"]
 NUMERIC_FEATURES = ["heating_capacity_tons", "sqft", "seer", "hspf_region_iv"]
-TEST_SIZE = 0.2
-SPLIT_RANDOM_STATE = 42
+FEATURES = [
+    "heating_capacity_tons",
+    "sqft",
+    "seer",
+    "hspf_region_iv",
+    "had_duct_replacement",
+    "had_panel_upgrade",
+    "ducted",
+]  # same order as the training script
+QUANTILES = [0.20, 0.5, 0.80]
+L1_ALPHAS = [0.001, 0.01, 0.1, 1, 5]  # hyperparameter grid for `QuantileRegressor(alpha=...)`
+CV_FOLDS = 5
+
+# Share of new TECH Clean projects held out as the shared test set
+TEST_FRACTION = 0.2
+RANDOM_STATE = 42
+
+# Minimum number of projects for a quarter to be shown in binned charts
+MIN_BIN_COUNT = 20
 
 # Data groups
 MASS = "MassSave (all old)"
@@ -102,7 +122,7 @@ GROUP_ORDER = [TECH_OLD, TECH_NEW]  # groups compared in the data drift section
 
 # Fixed categorical colors: color follows the entity across every chart
 GROUP_COLORS = {TECH_OLD: "#257de0", TECH_NEW: "#f47230"}
-MODEL_COLORS = {V151_RUN_NAME: "#257de0", V160_ALL_RUN_NAME: "#f47230", V160_RECENT_RUN_NAME: "#00b894"}
+MODEL_COLORS = {V151: "#257de0", V160_ALL: "#f47230", V160_RECENT: "#00b894"}
 
 sns.set_theme(style="whitegrid", rc={"axes.edgecolor": "#cccccc", "grid.color": "#ebebeb"})
 
@@ -164,7 +184,7 @@ def model_ready(pdf: pd.DataFrame, features: list) -> pd.DataFrame:
     """
     Reproduce the full training preprocessing: convert, filter outliers, then drop rows missing a feature or target.
 
-    Row order and index are preserved, which lets us rebuild the exact train/test split.
+    Row index is preserved, so rows can be traced back to `ashp_raw_pd`.
 
     Parameters
     ----------
@@ -183,7 +203,7 @@ def model_ready(pdf: pd.DataFrame, features: list) -> pd.DataFrame:
 
 def filter_recent_training_data(pdf: pd.DataFrame) -> pd.DataFrame:
     """
-    Reproduce the filter used to train `ashp_model_v1.6.0_recent_data`.
+    Filter to the training data for the "recent data" candidate.
 
     Parameters
     ----------
@@ -330,53 +350,64 @@ def get_run(run_name: str):
     return runs[0]
 
 
-def load_logged_model(run_name: str) -> dict:
+def train_quantile_model(train_pd: pd.DataFrame) -> RandomizedSearchCV:
     """
-    Load a logged ASHP model with its run, features, and logged test-set predictions.
+    Train an ASHP quantile regressor the same way as `src/2_train/train_ashp_quantile_regressor.py`.
+
+    Rows are shuffled first, as `train_test_split` does in production, so the cross-validation folds mix programs
+    and years. Every value in `L1_ALPHAS` is tried, and the best is refit on all of `train_pd`.
 
     Parameters
     ----------
-    run_name : str
-        MLflow run name.
+    train_pd : pandas.DataFrame
+        Model-ready training rows (see `model_ready`).
 
     Returns
     -------
-    dict
-        Keys: run_name, run, run_id, model, features, logged_predictions.
+    sklearn.model_selection.RandomizedSearchCV
+        The fitted search; `best_estimator_` is the trained model.
     """
-    run = get_run(run_name)
-    run_id = run.info.run_id
-    return {
-        "run_name": run_name,
-        "run": run,
-        "run_id": run_id,
-        "model": mlflow.sklearn.load_model(f"runs:/{run_id}/model"),
-        "features": mlflow.artifacts.load_dict(f"runs:/{run_id}/features.json")["features"],
-        "logged_predictions": pd.read_csv(mlflow.artifacts.download_artifacts(f"runs:/{run_id}/predictions.csv")),
-    }
+    shuffled = train_pd.sample(frac=1, random_state=RANDOM_STATE)
+    model = MultipleQuantileRegressor(
+        quantile_regressor=QuantileRegressor(solver="highs", alpha=1),
+        alpha_name="quantile",
+        alpha=QUANTILES,
+        n_jobs=3,
+        sort_quantiles=True,
+    )
+    search = RandomizedSearchCV(
+        estimator=model,
+        param_distributions={"quantile_regressor": [QuantileRegressor(solver="highs", alpha=a) for a in L1_ALPHAS]},
+        cv=CV_FOLDS,
+        scoring=make_scorer(median_absolute_error, greater_is_better=False),
+        n_iter=len(L1_ALPHAS),
+        random_state=RANDOM_STATE,
+    )
+    search.fit(shuffled[FEATURES], shuffled[TARGET])
+    return search
 
 
-def predict(model_info: dict, pdf: pd.DataFrame, scale: float = 1.0) -> pd.DataFrame:
+def predict(model_entry: dict, pdf: pd.DataFrame) -> pd.DataFrame:
     """
     Predict median, 20th, and 80th percentile costs for model-ready rows.
 
     Parameters
     ----------
-    model_info : dict
-        Output of `load_logged_model`.
+    model_entry : dict
+        Keys: `model` (fitted `MultipleQuantileRegressor`), `features` (column order the model expects), and
+        `scale` (multiplier applied to predictions, e.g. to move them to a different PPI dollar basis).
     pdf : pandas.DataFrame
         Model-ready rows (see `model_ready`).
-    scale : float
-        Multiplier applied to predictions, e.g. to move them to a different PPI dollar basis.
 
     Returns
     -------
     pandas.DataFrame
         Columns `predicted`, `lower`, `upper`, indexed like `pdf`.
     """
-    X = pdf[model_info["features"]]
-    median = np.asarray(model_info["model"].predict(X), dtype=float).ravel()
-    quantiles = model_info["model"].predict_quantiles(X, alpha=[0.2, 0.8])
+    X = pdf[model_entry["features"]]
+    scale = model_entry["scale"]
+    median = np.asarray(model_entry["model"].predict(X), dtype=float).ravel()
+    quantiles = model_entry["model"].predict_quantiles(X, alpha=[0.2, 0.8])
     return pd.DataFrame(
         {
             "predicted": median * scale,
@@ -387,80 +418,13 @@ def predict(model_info: dict, pdf: pd.DataFrame, scale: float = 1.0) -> pd.DataF
     )
 
 
-def logged_metrics_table(model_infos: list) -> pd.DataFrame:
-    """
-    Tabulate the validation metrics logged to MLflow for a list of models.
-
-    Parameters
-    ----------
-    model_infos : list
-        Outputs of `load_logged_model`.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per model with MAE, MDAPE, RMSE (plus the other logged metrics).
-    """
-    rows = []
-    for info in model_infos:
-        logged = info["run"].data.metrics
-        rows.append(
-            {
-                "model": info["run_name"],
-                "n_test": len(info["logged_predictions"]),
-                "MAE": logged.get("val_mae"),
-                "MDAPE": logged.get("val_mdape"),
-                "RMSE": logged.get("val_rmse"),
-                "WMAPE": logged.get("val_wmape"),
-                "MDAPE_variance": logged.get("val_mdape_variance"),
-            }
-        )
-    return pd.DataFrame(rows).set_index("model")
-
-
-def show_logged_run(info: dict):
-    """
-    Display the logged metrics, best hyperparameters, search results, and a predicted-vs-actual plot for a run.
-
-    Parameters
-    ----------
-    info : dict
-        Output of `load_logged_model`.
-
-    Returns
-    -------
-        None
-    """
-    print(
-        f"Run: {info['run_name']} ({info['run_id']}), started {pd.to_datetime(info['run'].info.start_time, unit='ms')}"
-    )
-    print(f"Features: {info['features']}")
-    display(logged_metrics_table([info]).round(2).reset_index())
-    print("Best hyperparameters:")
-    display(pd.DataFrame([info["run"].data.params]))
-    search_path = mlflow.artifacts.download_artifacts(f"runs:/{info['run_id']}/randomized_search_results.csv")
-    print("Randomized search results (mean_test_mae is the CV median absolute error):")
-    display(pd.read_csv(search_path))
-
-    preds = info["logged_predictions"]
-    fig, ax = plt.subplots(figsize=(5.5, 5))
-    ax.scatter(preds["actual"], preds["predicted"], s=10, alpha=0.3, color=MODEL_COLORS[info["run_name"]], lw=0)
-    lim = [0, max(preds["actual"].max(), preds["predicted"].max())]
-    ax.plot(lim, lim, color="#888888", lw=1, ls="--", label="predicted = actual")
-    ax.set(xlabel="Actual adjusted cost ($)", ylabel="Predicted median cost ($)", title=f"{info['run_name']}: holdout")
-    ax.legend(loc="upper left", frameon=False)
-    plt.tight_layout()
-    plt.show()
-
-
 # COMMAND ----------
 
 # MAGIC %md ### Load Data
 
 # COMMAND ----------
 
-# ASHP training features (TECH Clean + MassSave), exactly as the training script reads them.
-# Row order matters: Section 5 rebuilds each model's train/test split from this frame.
+# ASHP training features (TECH Clean + MassSave), exactly as the training script reads them
 ashp_features_table = sparkdb.modify_db_table_name("processed.upfront_costs.ashp_training_features", MODE)
 ashp_raw_pd = spark.table(ashp_features_table).toPandas()
 
@@ -527,8 +491,8 @@ display(
 # MAGIC ("new"). MassSave projects are all old and come from a different program in a different market, so they are
 # MAGIC left out of this section.
 # MAGIC
-# MAGIC Distributions use rows inside the training script's square footage and cost ranges, but keep rows with missing
-# MAGIC features, so we can see missingness separately.
+# MAGIC Distributions use rows inside the training script's square footage and cost ranges, including rows with
+# MAGIC missing features.
 
 # COMMAND ----------
 
@@ -537,12 +501,11 @@ drift_pd = filter_like_training(convert_like_training(ashp_raw_pd))
 drift_pd = drift_pd[drift_pd["group"].isin(GROUP_ORDER)]
 
 # Row counts at each stage of the training preprocessing, by group
-features_for_counts = NUMERIC_FEATURES + BOOLEAN_FEATURES
 stage_counts = pd.DataFrame(
     {
         "all rows": ashp_raw_pd["group"].value_counts(),
         "in sqft & cost range": drift_pd["group"].value_counts(),
-        "model-ready (no missing features)": model_ready(ashp_raw_pd, features_for_counts)["group"].value_counts(),
+        "model-ready (no missing features)": model_ready(ashp_raw_pd, FEATURES)["group"].value_counts(),
     }
 ).reindex(GROUP_ORDER)
 display(stage_counts.reset_index(names="group"))
@@ -612,42 +575,8 @@ display(summary.round(2).reset_index(names="variable"))
 
 # COMMAND ----------
 
-# MAGIC %md
-# MAGIC ### 1c. Missingness and raw boolean encodings
-# MAGIC
-# MAGIC The new raw file renamed several source columns (e.g. `panel_upgrade` -> `electrical_service_upgrade`).
-# MAGIC If a boolean column's raw encoding changed (say, to "Yes"/"No" strings), the training script's `== True` /
-# MAGIC `== False` conversion turns every value into NaN and the rows get silently dropped. Check that here.
 
-# COMMAND ----------
-
-missingness = (
-    convert_like_training(ashp_raw_pd[ashp_raw_pd["group"].isin(GROUP_ORDER)])
-    .groupby("group")[NUMERIC_FEATURES + BOOLEAN_FEATURES]
-    .agg(lambda s: s.isna().mean() * 100)
-    .reindex(GROUP_ORDER)
-    .T
-)
-print("% of rows missing (after conversion to numeric / 1-0-NaN):")
-display(missingness.round(1).reset_index(names="feature"))
-
-# COMMAND ----------
-
-for column in BOOLEAN_FEATURES:
-    tech_raw = ashp_raw_pd[ashp_raw_pd["group"].isin(GROUP_ORDER)]
-    raw_values = tech_raw[column].astype("object").where(tech_raw[column].notna(), "<null>").astype(str)
-    print(f"Raw values of `{column}` (% of rows in each group):")
-    display(
-        pd.crosstab(raw_values, tech_raw["group"], normalize="columns")
-        .reindex(columns=GROUP_ORDER)
-        .mul(100)
-        .round(1)
-        .reset_index(names=column)
-    )
-
-# COMMAND ----------
-
-# MAGIC %md ### 1d. Distributions of the target and features
+# MAGIC %md ### 1c. Distributions of the target and features
 
 # COMMAND ----------
 
@@ -710,7 +639,7 @@ plt.show()
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ### 1e. Drift statistics
+# MAGIC ### 1d. Drift statistics
 # MAGIC
 # MAGIC For each variable, we compare new TECH Clean projects against old TECH Clean projects. KS = two-sample
 # MAGIC Kolmogorov-Smirnov statistic (0 = identical distributions, 1 = no overlap). PSI < 0.1 is stable, 0.1-0.25
@@ -744,78 +673,92 @@ display(drift_stats.round(3))
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ### 1f. Relationship drift: has the cost-feature relationship changed?
+# MAGIC ## 2. Train/Test Split
 # MAGIC
-# MAGIC Feature distributions can be stable while the mapping from features to cost changes (concept drift), which
-# MAGIC is what really hurts a regression model. Compare the median adjusted cost within bins of the two most
-# MAGIC important size features.
+# MAGIC Every model is scored on the same test set: a random `TEST_FRACTION` of the model-ready new TECH Clean
+# MAGIC projects. v1.5.1 was trained on the 2024-03-19 pull, and both v1.6.0 candidates are trained below with the
+# MAGIC test set removed, so no model has seen any test project.
+# MAGIC
+# MAGIC Training sets (both exclude the test set):
+# MAGIC - **v1.6.0 all data**: every other model-ready row (all MassSave, all TECH Clean).
+# MAGIC - **v1.6.0 recent data**: TECH Clean projects from 2023 onward plus MassSave projects from 2017 onward.
+# MAGIC
+# MAGIC Validation: as in the production training script, hyperparameters are chosen by `CV_FOLDS`-fold
+# MAGIC cross-validation within each training set.
 
 # COMMAND ----------
 
-MIN_BIN_COUNT = 20
-binned = drift_pd.assign(
-    tons_bin=lambda df: (df["heating_capacity_tons"] * 2).round() / 2,
-    sqft_bin=lambda df: (df["sqft"] // 500) * 500 + 250,
+model_pd = model_ready(ashp_raw_pd, FEATURES)
+new_pd = model_pd[model_pd["group"] == TECH_NEW]
+test_pd = new_pd.sample(frac=TEST_FRACTION, random_state=RANDOM_STATE)
+not_test_pd = model_pd.drop(index=test_pd.index)
+
+train_sets = {
+    V160_ALL: not_test_pd,
+    V160_RECENT: filter_recent_training_data(not_test_pd),
+}
+
+split_counts = (
+    pd.DataFrame(
+        {
+            **{f"train: {name}": pdf["group"].value_counts() for name, pdf in train_sets.items()},
+            "test": test_pd["group"].value_counts(),
+        }
+    )
+    .fillna(0)
+    .astype(int)
 )
-
-fig, axes = plt.subplots(1, 2, figsize=(13, 4.5), sharey=True)
-for ax, (bin_col, xlabel) in zip(axes, [("tons_bin", "Heating capacity (tons)"), ("sqft_bin", "Square footage")]):
-    agg = binned.groupby(["group", bin_col])[TARGET].agg(["median", "size"]).reset_index()
-    agg = agg[agg["size"] >= MIN_BIN_COUNT]
-    for group in GROUP_ORDER:
-        g = agg[agg["group"] == group]
-        ax.plot(g[bin_col], g["median"], marker="o", markersize=5, lw=2, color=GROUP_COLORS[group], label=group)
-    ax.set(xlabel=xlabel, ylabel="Median adjusted cost ($)")
-axes[0].legend(frameon=False, fontsize=8)
-plt.suptitle(f"Median adjusted cost by size (bins with >= {MIN_BIN_COUNT} projects)")
-plt.tight_layout()
-plt.show()
-
-# COMMAND ----------
-
-# Same comparison as a simple linear fit, to summarize how much each feature's marginal cost has moved.
-# These are associations, not causal effects, and they ignore the quantile model's structure.
-ols_rows = []
-for group in [TECH_OLD, TECH_NEW]:
-    g = model_ready(ashp_raw_pd[ashp_raw_pd["group"] == group], features_for_counts)
-    X = np.column_stack([np.ones(len(g)), g[features_for_counts].to_numpy(dtype=float)])
-    coefs, *_ = np.linalg.lstsq(X, g[TARGET].to_numpy(dtype=float), rcond=None)
-    ols_rows.append(pd.Series(coefs, index=["intercept"] + features_for_counts, name=group))
-display(pd.DataFrame(ols_rows).T.round(1).reset_index(names="term"))
-
-# COMMAND ----------
-
-# MAGIC %md ### 1g. Geographic mix (TECH Clean)
-
-# COMMAND ----------
-
-county_share = (
-    pd.crosstab(drift_pd["county_geoid"], drift_pd["group"], normalize="columns")
-    .mul(100)
-    .reindex(columns=[TECH_OLD, TECH_NEW])
-)
-county_share["change_pct_points"] = county_share[TECH_NEW] - county_share[TECH_OLD]
-print("Share of TECH Clean projects by county (%), top 15 counties by new-data share:")
-display(county_share.sort_values(TECH_NEW, ascending=False).head(15).round(1).reset_index())
+split_counts.loc["total"] = split_counts.sum()
+display(split_counts.reset_index(names="group"))
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 2. Current Model (`ashp_model_v1.5.1`) on New TECH Clean Data
+# MAGIC ## 3. Models
 # MAGIC
-# MAGIC v1.5.1 was trained on the 2024-03-19 pull, so none of the new projects were in its training data.
+# MAGIC ### 3a. Train the v1.6.0 candidates
 # MAGIC
-# MAGIC **Dollar basis.** `project_cost_adjusted` scales each project to the *latest* producer price index (PPI)
-# MAGIC available when the features table was built. v1.5.1 learned costs in its own (older) PPI dollars, while this
-# MAGIC branch's targets are in newer PPI dollars. Inflation alone would then make v1.5.1 look like it under-predicts.
-# MAGIC We report metrics both as-is and with v1.5.1's predictions rescaled to this branch's PPI basis. The rescaled
-# MAGIC version is the fair one, and matches how v1.5.1 would perform after re-running the pipeline without
-# MAGIC retraining.
+# MAGIC Same model, hyperparameter grid, and scorer as `src/2_train/train_ashp_quantile_regressor.py`. These models
+# MAGIC are not logged to MLflow.
 
 # COMMAND ----------
 
-v151 = load_logged_model(V151_RUN_NAME)
-print(f"v1.5.1 run {v151['run_id']}; features: {v151['features']}")
+searches = {}
+for name, train_pd in train_sets.items():
+    print(f"Training {name} on {len(train_pd)} rows")
+    searches[name] = train_quantile_model(train_pd)
+
+# Cross-validation results: mean_cv_mae is the CV median absolute error
+for name, search in searches.items():
+    print(f"{name}: best {search.best_params_['quantile_regressor']}")
+    display(
+        pd.DataFrame(
+            {
+                "quantile_regressor": [str(p["quantile_regressor"]) for p in search.cv_results_["params"]],
+                "mean_cv_mae": -search.cv_results_["mean_test_score"],
+                "std_cv_mae": search.cv_results_["std_test_score"],
+            }
+        ).round(1)
+    )
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ### 3b. Load the production model (v1.5.1)
+# MAGIC
+# MAGIC **Dollar basis.** `project_cost_adjusted` scales each project to the *latest* producer price index (PPI)
+# MAGIC available when the features table was built. v1.5.1 learned costs in its own (older) PPI dollars, while this
+# MAGIC branch's targets are in newer PPI dollars, so inflation alone would make v1.5.1 look like it under-predicts.
+# MAGIC We rescale v1.5.1's predictions to this branch's PPI basis, which matches how v1.5.1 would perform after
+# MAGIC re-running the pipeline without retraining.
+
+# COMMAND ----------
+
+v151_run = get_run(V151_RUN_NAME)
+v151_model = mlflow.sklearn.load_model(f"runs:/{v151_run.info.run_id}/model")
+v151_features = mlflow.artifacts.load_dict(f"runs:/{v151_run.info.run_id}/features.json")["features"]
+assert set(v151_features) == set(FEATURES), f"v1.5.1 uses different features: {v151_features}"
+print(f"v1.5.1 run {v151_run.info.run_id}; features: {v151_features}")
 
 # COMMAND ----------
 
@@ -842,266 +785,83 @@ print(f"PPI basis: v1.5.1 = {v151_ppi_basis:.3f}, this branch = {new_ppi_basis:.
 
 # COMMAND ----------
 
-# All TECH Clean rows, model-ready for v1.5.1, with predictions in both dollar bases
-tech_scored = model_ready(ashp_raw_pd[ashp_raw_pd["group"].isin([TECH_OLD, TECH_NEW])], v151["features"])
-v151_preds_raw = predict(v151, tech_scored)
-v151_preds_aligned = predict(v151, tech_scored, scale=ppi_scale)
-tech_scored = tech_scored.join(v151_preds_aligned)
-
-new_mask = tech_scored["group"] == TECH_NEW
-new_scored = tech_scored[new_mask]
-print(f"Model-ready new TECH Clean projects: {len(new_scored)}")
-
-v151_logged = v151["run"].data.metrics
-v151_eval = pd.DataFrame(
-    [
-        {
-            "evaluation": "Logged val metrics (2024 random holdout)",
-            "n": len(v151["logged_predictions"]),
-            "MAE": v151_logged.get("val_mae"),
-            "MDAPE": v151_logged.get("val_mdape"),
-            "RMSE": v151_logged.get("val_rmse"),
-        },
-        {
-            "evaluation": "New TECH Clean, as-is (v1.5.1 PPI dollars)",
-            **compute_metrics(
-                new_scored[TARGET],
-                v151_preds_raw.loc[new_scored.index, "predicted"],
-                v151_preds_raw.loc[new_scored.index, "lower"],
-                v151_preds_raw.loc[new_scored.index, "upper"],
-            ),
-        },
-        {
-            "evaluation": "New TECH Clean, PPI-aligned",
-            **compute_metrics(new_scored[TARGET], new_scored["predicted"], new_scored["lower"], new_scored["upper"]),
-        },
-    ]
-).set_index("evaluation")
-display(v151_eval.round(3).reset_index())
+# Every model to compare, with the features it expects and the scale applied to its predictions
+models = {
+    V151: {"model": v151_model, "features": v151_features, "scale": ppi_scale},
+    **{
+        name: {"model": search.best_estimator_, "features": FEATURES, "scale": 1.0} for name, search in searches.items()
+    },
+}
 
 # COMMAND ----------
 
-# Metrics by start year, PPI-aligned. Pre-cutoff TECH Clean rows mostly overlap v1.5.1's training data
-# (in-sample), so they are a reference point, not a fair test.
-by_year = (
-    tech_scored.assign(start_year=tech_scored["start_date"].dt.year)
-    .groupby("start_year")
-    .apply(lambda g: pd.Series(compute_metrics(g[TARGET], g["predicted"], g["lower"], g["upper"])))
-)
-display(by_year.round(3).reset_index())
+# MAGIC %md
+# MAGIC ## 4. Comparison on the Test Set (New TECH Clean Projects)
 
 # COMMAND ----------
 
-fig, (ax_scatter, ax_time) = plt.subplots(1, 2, figsize=(14, 5))
+predictions = {name: predict(entry, test_pd) for name, entry in models.items()}
+y_test = test_pd[TARGET]
 
-ax_scatter.scatter(
-    new_scored[TARGET], new_scored["predicted"], s=10, alpha=0.3, lw=0, color=GROUP_COLORS[TECH_NEW], label=TECH_NEW
-)
-lim = [0, max(new_scored[TARGET].max(), new_scored["predicted"].max())]
-ax_scatter.plot(lim, lim, color="#888888", lw=1, ls="--", label="predicted = actual")
-ax_scatter.set(
-    xlabel="Actual adjusted cost ($)",
-    ylabel="v1.5.1 predicted median ($, PPI-aligned)",
-    title="v1.5.1 on new TECH Clean projects",
-)
-ax_scatter.legend(frameon=False, loc="upper left", fontsize=8)
-
-residuals_q = (
-    tech_scored.assign(
-        quarter=tech_scored["start_date"].dt.to_period("Q").dt.to_timestamp(),
-        residual=tech_scored[TARGET] - tech_scored["predicted"],
+comparison_rows = []
+for name, preds in predictions.items():
+    ci_low, ci_high = bootstrap_mae_ci(y_test, preds["predicted"])
+    comparison_rows.append(
+        {
+            "model": name,
+            **compute_metrics(y_test, preds["predicted"], preds["lower"], preds["upper"]),
+            "MAE_95ci_low": ci_low,
+            "MAE_95ci_high": ci_high,
+        }
     )
-    .groupby("quarter")["residual"]
-    .agg(median="median", p25=lambda s: s.quantile(0.25), p75=lambda s: s.quantile(0.75), n="size")
-    .reset_index()
-)
-residuals_q = residuals_q[residuals_q["n"] >= MIN_BIN_COUNT]
-ax_time.fill_between(
-    residuals_q["quarter"], residuals_q["p25"], residuals_q["p75"], color=GROUP_COLORS[TECH_OLD], alpha=0.15, lw=0
-)
-ax_time.plot(residuals_q["quarter"], residuals_q["median"], color=GROUP_COLORS[TECH_OLD], lw=2, marker="o", ms=5)
-ax_time.axhline(0, color="#888888", lw=1)
-ax_time.axvline(CUTOFF_DATE, color="#555555", ls="--", lw=1)
-ax_time.set(
-    xlabel="Project start quarter",
-    ylabel="Actual - predicted ($)",
-    title="v1.5.1 residuals over time (median, 25th-75th pct.)",
-)
-ax_time.text(CUTOFF_DATE, ax_time.get_ylim()[1], "  new data →", va="top", fontsize=9, color="#555555")
+comparison = pd.DataFrame(comparison_rows).set_index("model")
+display(comparison.round(3).reset_index())
+
+# COMMAND ----------
+
+fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
+for ax, metric in zip(axes, ["MAE", "MDAPE", "RMSE"]):
+    positions = np.arange(len(comparison))
+    colors = [MODEL_COLORS[name] for name in comparison.index]
+    ax.bar(positions, comparison[metric], color=colors, edgecolor="white", linewidth=2)
+    if metric == "MAE":
+        # Bootstrap 95% CI whiskers
+        ax.vlines(positions, comparison["MAE_95ci_low"], comparison["MAE_95ci_high"], color="#333333", lw=1)
+    ax.set_xticks(positions, comparison.index, rotation=15)
+    ax.set(xlabel="", title=metric + (" (95% bootstrap CI)" if metric == "MAE" else ""))
+plt.suptitle(f"Test set: {len(test_pd)} new TECH Clean projects (lower is better)")
 plt.tight_layout()
 plt.show()
 
 # COMMAND ----------
 
-# MAGIC %md
-# MAGIC ## 3. `ashp_model_v1.6.0_all_data`: Logged Metrics
-# MAGIC
-# MAGIC Trained on all TECH Clean (including the new batch) + MassSave data. Metrics are on its own random 20% holdout,
-# MAGIC which mixes old and new projects.
+fig, axes = plt.subplots(1, len(predictions), figsize=(5 * len(predictions), 4.5), sharex=True, sharey=True)
+lim = [0, max(y_test.max(), max(p["predicted"].max() for p in predictions.values()))]
+for ax, (name, preds) in zip(axes, predictions.items()):
+    ax.scatter(y_test, preds["predicted"], s=10, alpha=0.3, lw=0, color=MODEL_COLORS[name])
+    ax.plot(lim, lim, color="#888888", lw=1, ls="--", label="predicted = actual")
+    ax.set(xlabel="Actual adjusted cost ($)", title=name)
+axes[0].set_ylabel("Predicted median cost ($)")
+axes[0].legend(frameon=False, loc="upper left", fontsize=8)
+plt.tight_layout()
+plt.show()
 
 # COMMAND ----------
 
-v160_all = load_logged_model(V160_ALL_RUN_NAME)
-show_logged_run(v160_all)
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 4. `ashp_model_v1.6.0_recent_data`: Logged Metrics
-# MAGIC
-# MAGIC Trained on TECH Clean projects from 2023 onward plus MassSave projects from 2017 onward. MassSave data is all
-# MAGIC pre-2023, but is kept for geographic diversity and to hedge against biases in TECH Clean. Metrics are on its own
-# MAGIC random 20% holdout of that filtered data (2023+ TECH Clean and 2017+ MassSave).
-
-# COMMAND ----------
-
-v160_recent = load_logged_model(V160_RECENT_RUN_NAME)
-show_logged_run(v160_recent)
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC #### Logged metrics side by side
-# MAGIC
-# MAGIC **These are not directly comparable.** Each model is scored on a different holdout (v1.5.1: a 2024 mix of
-# MAGIC MassSave + TECH Clean; v1.6.0 all data: a mix of MassSave + all TECH Clean; v1.6.0 recent: a mix of 2017+
-# MAGIC MassSave + 2023+ TECH Clean), and v1.5.1's numbers are in older PPI dollars. Section 5 gives the like-for-like comparison.
-
-# COMMAND ----------
-
-display(logged_metrics_table([v151, v160_all, v160_recent]).round(3).reset_index())
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 5. Like-for-Like Comparison on Held-Out New Projects
-# MAGIC
-# MAGIC We can't score the v1.6.0 models on *all* new data, because most of it was in their training sets. Instead we
-# MAGIC rebuild each v1.6.0 model's exact test split (same preprocessing, `train_test_split(test_size=0.2,
-# MAGIC random_state=42)`). We check the rebuild against the logged `predictions.csv`, then score all three models
-# MAGIC on the new projects in that holdout:
-# MAGIC - **Holdout A**: new projects in `v1.6.0_all_data`'s test set (unseen by v1.5.1 and v1.6.0_all_data, but
-# MAGIC   possibly in v1.6.0_recent_data's training set).
-# MAGIC - **Holdout B**: new projects in `v1.6.0_recent_data`'s test set (unseen by v1.5.1 and v1.6.0_recent_data, but
-# MAGIC   possibly in v1.6.0_all_data's training set).
-# MAGIC - **Holdout A ∩ B**: new projects in both test sets, unseen by all three models. This is the only fully fair
-# MAGIC   three-way comparison, but it is small (~4% of new data).
-# MAGIC
-# MAGIC v1.5.1's predictions are PPI-aligned, as in Section 2.
-
-# COMMAND ----------
-
-
-def rebuild_holdout(info: dict, raw_pd: pd.DataFrame) -> pd.DataFrame:
-    """
-    Rebuild a model's test split and verify it against the run's logged `predictions.csv`.
-
-    Parameters
-    ----------
-    info : dict
-        Output of `load_logged_model`.
-    raw_pd : pandas.DataFrame
-        The training rows exactly as passed to the training script (same row order), before preprocessing.
-
-    Returns
-    -------
-    pandas.DataFrame or None
-        Model-ready test rows in the logged order, or None if the rebuild does not match the logged predictions.
-    """
-    data = model_ready(raw_pd, info["features"])
-    _, X_test, _, y_test = train_test_split(
-        data[info["features"]], data[TARGET], test_size=TEST_SIZE, random_state=SPLIT_RANDOM_STATE, shuffle=True
-    )
-    logged = info["logged_predictions"]
-    matches = len(logged) == len(y_test) and np.allclose(logged["actual"].to_numpy(), y_test.to_numpy())
-    if not matches:
-        print(
-            f"WARNING: rebuilt holdout for {info['run_name']} does not match logged predictions "
-            f"(rebuilt n={len(y_test)}, logged n={len(logged)}). The training table may have been rewritten "
-            "since training, or the training filter differs. Skipping this holdout."
-        )
-        return None
-    # Extra check: the model reproduces its own logged predictions on the rebuilt rows
-    preds = np.asarray(info["model"].predict(X_test), dtype=float).ravel()
-    assert np.allclose(preds, logged["predicted"].to_numpy()), "Model predictions differ from logged predictions"
-    print(f"Rebuilt holdout for {info['run_name']}: n={len(y_test)} (matches logged predictions)")
-    return data.loc[X_test.index]
-
-
-holdout_all = rebuild_holdout(v160_all, ashp_raw_pd)
-holdout_recent = rebuild_holdout(v160_recent, filter_recent_training_data(ashp_raw_pd))
-
-# COMMAND ----------
-
-# All three models should use the same features, so one set of model-ready rows works for all of them
-for info in [v160_all, v160_recent]:
-    assert set(info["features"]) == set(v151["features"]), f"{info['run_name']} uses different features than v1.5.1"
-
-holdouts = {}
-if holdout_all is not None:
-    holdouts["A: new projects in v1.6.0_all_data holdout"] = holdout_all.index[holdout_all["group"] == TECH_NEW]
-if holdout_recent is not None:
-    holdouts["B: new projects in v1.6.0_recent_data holdout"] = holdout_recent.index[
-        holdout_recent["group"] == TECH_NEW
-    ]
-if holdout_all is not None and holdout_recent is not None:
-    holdouts["A ∩ B: unseen by all three models"] = holdouts["A: new projects in v1.6.0_all_data holdout"].intersection(
-        holdouts["B: new projects in v1.6.0_recent_data holdout"]
-    )
-
-# Score every model on every new TECH Clean row that any model can score
-all_new = model_ready(ashp_raw_pd[ashp_raw_pd["group"] == TECH_NEW], v151["features"])
-model_scales = [(v151, ppi_scale), (v160_all, 1.0), (v160_recent, 1.0)]
-predictions = {info["run_name"]: predict(info, all_new, scale=scale) for info, scale in model_scales}
-
-comparison_rows = []
-for holdout_name, idx in holdouts.items():
-    idx = idx.intersection(all_new.index)
-    y = all_new.loc[idx, TARGET]
-    for model_name, preds in predictions.items():
-        p = preds.loc[idx]
-        ci_low, ci_high = bootstrap_mae_ci(y, p["predicted"]) if len(idx) else (np.nan, np.nan)
-        comparison_rows.append(
-            {
-                "holdout": holdout_name,
-                "model": model_name,
-                **compute_metrics(y, p["predicted"], p["lower"], p["upper"]),
-                "MAE_95ci_low": ci_low,
-                "MAE_95ci_high": ci_high,
-            }
-        )
-comparison = pd.DataFrame(comparison_rows)
-display(comparison.round(3))
-
-# COMMAND ----------
-
-plot_df = comparison.copy()
-fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
-for ax, metric in zip(axes, ["MAE", "MDAPE", "RMSE"]):
-    sns.barplot(
-        data=plot_df,
-        x="holdout",
-        y=metric,
-        hue="model",
-        palette=MODEL_COLORS,
-        errorbar=None,
-        saturation=1,
-        ax=ax,
-        edgecolor="white",
-        linewidth=2,
-    )
-    if metric == "MAE":
-        # Bootstrap 95% CI whiskers, drawn on each bar
-        for container, model_name in zip(ax.containers, plot_df["model"].unique()):
-            rows = plot_df[plot_df["model"] == model_name]
-            for bar, (_, row) in zip(container, rows.iterrows()):
-                x = bar.get_x() + bar.get_width() / 2
-                ax.plot([x, x], [row["MAE_95ci_low"], row["MAE_95ci_high"]], color="#333333", lw=1)
-    ax.set(xlabel="", title=f"{metric}" + (" (95% bootstrap CI)" if metric == "MAE" else ""))
-    ax.set_xticks(ax.get_xticks(), [h.split(":")[0] for h in plot_df["holdout"].unique()])
-    if ax is not axes[0]:
-        ax.get_legend().remove()
-axes[0].legend(title=None, frameon=False, fontsize=8)
-plt.suptitle("Model comparison on held-out new TECH Clean projects (lower is better)")
+# Does any model drift over the new period? Median residual by project start quarter.
+quarter = test_pd["start_date"].dt.to_period("Q").dt.to_timestamp()
+quarter_counts = quarter.value_counts()
+fig, ax = plt.subplots(figsize=(10, 4.5))
+for name, preds in predictions.items():
+    residual_q = (y_test - preds["predicted"]).groupby(quarter).median()
+    residual_q = residual_q[quarter_counts.reindex(residual_q.index) >= MIN_BIN_COUNT]
+    ax.plot(residual_q.index, residual_q.values, marker="o", ms=5, lw=2, color=MODEL_COLORS[name], label=name)
+ax.axhline(0, color="#888888", lw=1)
+ax.set(
+    xlabel="Project start quarter",
+    ylabel="Median actual - predicted ($)",
+    title=f"Test-set residuals by start quarter (quarters with >= {MIN_BIN_COUNT} test projects)",
+)
+ax.legend(frameon=False, fontsize=8)
 plt.tight_layout()
 plt.show()
