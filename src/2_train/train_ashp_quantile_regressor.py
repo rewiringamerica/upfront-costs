@@ -136,23 +136,26 @@ helper = modeling_util.ModelHelper(training_pd, features, target, experiment_nam
 
 # COMMAND ----------
 
+# Choose solver
+SOLVER = "highs-ipm"  # "highs-ipm" chosen for speed
+
 # Define hyperparameter distributions for the QuantileRegressor
 param_grid = {
     # vary L1 regularization param (`alpha`)
     # NOTE: in this implementation, L1 values are applied to all quantiles
     # for a given MultipleQuantileRegressor. We may want more flexibility in the future.
     "quantile_regressor": [
-        QuantileRegressor(solver="highs-ipm", alpha=0.001),  # "highs-ipm" chosen for speed
-        QuantileRegressor(solver="highs-ipm", alpha=0.01),
-        QuantileRegressor(solver="highs-ipm", alpha=0.1),
-        QuantileRegressor(solver="highs-ipm", alpha=1),
-        QuantileRegressor(solver="highs-ipm", alpha=5),
+        QuantileRegressor(solver=SOLVER, alpha=0.001),
+        QuantileRegressor(solver=SOLVER, alpha=0.01),
+        QuantileRegressor(solver=SOLVER, alpha=0.1),
+        QuantileRegressor(solver=SOLVER, alpha=1),
+        QuantileRegressor(solver=SOLVER, alpha=5),
     ]
 }
 
 # Instantiate model object
 model = MultipleQuantileRegressor(
-    quantile_regressor=QuantileRegressor(solver="highs-ipm", alpha=1),
+    quantile_regressor=QuantileRegressor(solver=SOLVER, alpha=1),
     # Define quantiles (also coincidentally called `alpha` by skpro)
     alpha_name="quantile",
     alpha=[0.20, 0.5, 0.80],

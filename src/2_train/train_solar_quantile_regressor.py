@@ -108,19 +108,22 @@ helper = modeling_util.ModelHelper(
 
 # COMMAND ----------
 
+# Choose solver
+SOLVER = "highs-ipm"  # "highs-ipm" chosen for speed
+
 # Define hyperparameter distributions for the QuantileRegressor
 param_grid = {
     # NOTE: we currently don't perform any hyperparameter exploration due to the
     # simplicity of the model and use of just one feature. This grid object is
     # set up for compatibility if we add more complexity in the future.
     "quantile_regressor": [
-        QuantileRegressor(solver="highs-ipm", alpha=0),  # "highs-ipm" chosen for speed
+        QuantileRegressor(solver=SOLVER, alpha=0),
     ]
 }
 
 # Instantiate model object
 model = MultipleQuantileRegressor(
-    quantile_regressor=QuantileRegressor(solver="highs-ipm", alpha=0),
+    quantile_regressor=QuantileRegressor(solver=SOLVER, alpha=0),
     # Define quantiles (also coincidentally called `alpha` by skpro)
     alpha_name="quantile",
     alpha=[0.20, 0.5, 0.80],
