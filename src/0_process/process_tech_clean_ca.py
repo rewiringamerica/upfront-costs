@@ -76,6 +76,7 @@ column_renaming_dict = {
     "customer_county": "county",
     "customer_city": "city",
     "installation_start_date": "start_date",
+    "installation_end_date": "end_date",
     "total_living_floor_area_sq_ft": "square_footage",
     "total_project_cost_dollars": "project_cost_raw",
     "duct_replacement": "had_duct_replacement",
@@ -87,7 +88,8 @@ cost_techcleanca = (
     # Standardize column names
     .withColumnsRenamed(column_renaming_dict)
     # Fix formatting on start date column
-    .withColumn("start_date", F.to_timestamp("start_date", "yyyy-MM-dd HH:mm:ss"))
+    .withColumn("start_date", F.to_date("start_date", "M/d/yy"))
+    .withColumn("end_date", F.to_date("end_date", "M/d/yy"))
     # Add some additional columns
     .withColumn("state_geoid", F.lit("06"))
     .withColumn("program", F.lit("TECH Clean CA"))
@@ -101,8 +103,9 @@ cost_techcleanca = (
             F.lit("Heat Pump Water Heater"),
         ).otherwise(F.lit("Heat Pump HVAC")),
     )
-    .withColumn("year", F.year(F.to_date(F.col("start_date"), "yyyy-MM")))
-    .withColumn("month", F.col("start_date").substr(6, 2))
+    # NOTE: most HPWH projects have missing start dates, so use end date as a fallback
+    .withColumn("year", F.coalesce(F.year(F.col("start_date")), F.year(F.col("end_date"))))
+    .withColumn("month", F.coalesce(F.month(F.col("start_date")), F.month(F.col("end_date"))))
     # Handle one edge case where Huntington Beach Orange County is coded as "Huntington County"
     .withColumn(
         "county",
