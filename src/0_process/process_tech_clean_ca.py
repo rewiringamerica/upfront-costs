@@ -32,10 +32,10 @@ from pyspark.sql.types import StringType
 from dmlutils import data_cleaning_utils as dcutil
 from dmlutils import hashutils, sparkdb
 from dmlutils.constants import (
-    SEER_TO_SEER2_DUCTED,
-    SEER_TO_SEER2_DUCTLESS,
     HSPF_TO_HSPF2_DUCTED,
     HSPF_TO_HSPF2_DUCTLESS,
+    SEER_TO_SEER2_DUCTED,
+    SEER_TO_SEER2_DUCTLESS,
 )
 
 import src.globals as G
