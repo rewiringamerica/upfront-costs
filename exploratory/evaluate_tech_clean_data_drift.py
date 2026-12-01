@@ -125,72 +125,34 @@ sns.set_theme(style="whitegrid", rc={"axes.edgecolor": "#cccccc", "grid.color": 
 # COMMAND ----------
 
 
-def convert_like_training(pdf: pd.DataFrame) -> pd.DataFrame:
+def preprocess(pdf: pd.DataFrame, drop_missing: bool = True) -> pd.DataFrame:
     """
-    Apply the same dtype conversions as the ASHP training script.
+    Reproduce the ASHP training script's preprocessing.
 
-    Booleans become 1 / 0 / NaN, and `project_cost_adjusted` and `sqft` become numeric.
-    The other numeric features are also converted so we can plot them; this has no effect on values
-    that are already numeric, which is the case in training.
-
-    Parameters
-    ----------
-    pdf : pandas.DataFrame
-        Rows from the ASHP training features table.
-
-    Returns
-    -------
-    pandas.DataFrame
-        A converted copy of `pdf`.
-    """
-    pdf = pdf.copy()
-    for column in [TARGET, "project_cost_raw"] + NUMERIC_FEATURES:
-        pdf[column] = pd.to_numeric(pdf[column])
-    for column in BOOLEAN_FEATURES:
-        pdf[column] = np.where(
-            pdf[column] == True,  # noqa: E712
-            1,
-            np.where(pdf[column] == False, 0, np.nan),  # noqa: E712
-        )
-    return pdf
-
-
-def filter_like_training(pdf: pd.DataFrame) -> pd.DataFrame:
-    """
-    Apply the training script's outlier filters on square footage and project cost.
-
-    Parameters
-    ----------
-    pdf : pandas.DataFrame
-        Converted rows (see `convert_like_training`).
-
-    Returns
-    -------
-    pandas.DataFrame
-        Rows within the training ranges.
-    """
-    return pdf[(pdf["sqft"] > 100) & (pdf["sqft"] <= 6000) & (pdf[TARGET] <= 60000) & (pdf[TARGET] > 0)]
-
-
-def model_ready(pdf: pd.DataFrame, features: list) -> pd.DataFrame:
-    """
-    Reproduce the full training preprocessing: convert, filter outliers, then drop rows missing a feature or target.
-
-    Row index is preserved, so rows can be traced back to `ashp_raw_pd`.
+    Booleans become 1 / 0 / NaN and the target and numeric features become numeric (the extra numeric
+    conversions let us plot them and have no effect in training, where they are already numeric). Rows outside
+    the training script's square footage and cost ranges are dropped. Row index is preserved, so rows can be
+    traced back to `ashp_raw_pd`.
 
     Parameters
     ----------
     pdf : pandas.DataFrame
         Raw rows from the ASHP training features table.
-    features : list
-        Model features.
+    drop_missing : bool
+        If True, also drop rows missing a feature or the target, as training does.
 
     Returns
     -------
     pandas.DataFrame
-        Rows ready to score.
+        A preprocessed copy of `pdf`.
     """
-    return filter_like_training(convert_like_training(pdf)).dropna(subset=features + [TARGET])
+    pdf = pdf.copy()
+    for column in [TARGET, "project_cost_raw"] + NUMERIC_FEATURES:
+        pdf[column] = pd.to_numeric(pdf[column])
+    for column in BOOLEAN_FEATURES:
+        pdf[column] = pdf[column].map({True: 1, False: 0})  # anything else -> NaN
+    pdf = pdf[(pdf["sqft"] > 100) & (pdf["sqft"] <= 6000) & (pdf[TARGET] > 0) & (pdf[TARGET] <= 60000)]
+    return pdf.dropna(subset=FEATURES + [TARGET]) if drop_missing else pdf
 
 
 def filter_recent_training_data(pdf: pd.DataFrame) -> pd.DataFrame:
@@ -248,67 +210,6 @@ def compute_metrics(y_true, y_pred, lower=None, upper=None) -> dict:
     return metrics
 
 
-def bootstrap_mae_ci(y_true, y_pred, n_boot=1000, seed=42) -> tuple:
-    """
-    Compute a bootstrap 95% confidence interval for the median absolute error.
-
-    Parameters
-    ----------
-    y_true : array-like
-        Actual project costs.
-    y_pred : array-like
-        Predicted project costs.
-    n_boot : int
-        Number of bootstrap resamples.
-    seed : int
-        Random seed.
-
-    Returns
-    -------
-    tuple
-        (lower, upper) bounds of the 95% interval.
-    """
-    abs_errors = np.abs(np.asarray(y_true, dtype=float) - np.asarray(y_pred, dtype=float).ravel())
-    rng = np.random.default_rng(seed)
-    idx = rng.integers(0, len(abs_errors), size=(n_boot, len(abs_errors)))
-    boot = np.median(abs_errors[idx], axis=1)
-    return tuple(np.percentile(boot, [2.5, 97.5]))
-
-
-def population_stability_index(reference, current, n_bins=10) -> float:
-    """
-    Compute the population stability index (PSI) of `current` relative to `reference`.
-
-    Bins are deciles of the reference distribution. Rule of thumb: < 0.1 stable, 0.1-0.25 moderate shift,
-    > 0.25 large shift.
-
-    Parameters
-    ----------
-    reference : array-like
-        Reference (old) values.
-    current : array-like
-        Current (new) values.
-    n_bins : int
-        Number of quantile bins.
-
-    Returns
-    -------
-    float
-        The PSI, or NaN if there are too few distinct values to bin.
-    """
-    reference = pd.Series(reference).dropna().to_numpy()
-    current = pd.Series(current).dropna().to_numpy()
-    if len(reference) == 0 or len(current) == 0:
-        return np.nan
-    edges = np.unique(np.quantile(reference, np.linspace(0, 1, n_bins + 1)))
-    if len(edges) < 3:
-        return np.nan
-    edges[0], edges[-1] = -np.inf, np.inf
-    ref_pct = np.clip(np.histogram(reference, edges)[0] / len(reference), 1e-6, None)
-    cur_pct = np.clip(np.histogram(current, edges)[0] / len(current), 1e-6, None)
-    return float(np.sum((cur_pct - ref_pct) * np.log(cur_pct / ref_pct)))
-
-
 # COMMAND ----------
 
 # MLflow helpers
@@ -352,7 +253,7 @@ def train_quantile_model(train_pd: pd.DataFrame) -> RandomizedSearchCV:
     Parameters
     ----------
     train_pd : pandas.DataFrame
-        Model-ready training rows (see `model_ready`).
+        Model-ready training rows (see `preprocess`).
 
     Returns
     -------
@@ -389,7 +290,7 @@ def predict(model_entry: dict, pdf: pd.DataFrame) -> pd.DataFrame:
         Keys: `model` (fitted `MultipleQuantileRegressor`), `features` (column order the model expects), and
         `scale` (multiplier applied to predictions, e.g. to move them to a different PPI dollar basis).
     pdf : pandas.DataFrame
-        Model-ready rows (see `model_ready`).
+        Model-ready rows (see `preprocess`).
 
     Returns
     -------
@@ -460,7 +361,11 @@ ashp_raw_pd = add_period(ashp_raw_pd)
 
 # How many projects are in each group?
 display(
-    ashp_raw_pd.groupby(["program", "group"]).size().rename("n_projects").reset_index().sort_values(["program", "group"])
+    ashp_raw_pd.groupby(["program", "group"])
+    .size()
+    .rename("n_projects")
+    .reset_index()
+    .sort_values(["program", "group"])
 )
 
 # COMMAND ----------
@@ -476,16 +381,19 @@ display(
 
 # COMMAND ----------
 
-# Converted, in-range TECH Clean rows (no `dropna`), used for distribution comparisons
-drift_pd = filter_like_training(convert_like_training(ashp_raw_pd))
+# Converted, in-range TECH Clean rows (keeping rows with missing features), used for distribution comparisons
+drift_pd = preprocess(ashp_raw_pd, drop_missing=False)
 drift_pd = drift_pd[drift_pd["group"].isin(GROUP_ORDER)]
+
+# Fully preprocessed rows (all programs), used for modeling in Section 2
+model_pd = preprocess(ashp_raw_pd)
 
 # Row counts at each stage of the training preprocessing, by group
 stage_counts = pd.DataFrame(
     {
         "all rows": ashp_raw_pd["group"].value_counts(),
         "in sqft & cost range": drift_pd["group"].value_counts(),
-        "model-ready (no missing features)": model_ready(ashp_raw_pd, FEATURES)["group"].value_counts(),
+        "model-ready (no missing features)": model_pd["group"].value_counts(),
     }
 ).reindex(GROUP_ORDER)
 display(stage_counts.reset_index(names="group"))
@@ -605,9 +513,9 @@ plt.show()
 # MAGIC ### 1c. Drift statistics
 # MAGIC
 # MAGIC For each variable, we compare new TECH Clean projects against old TECH Clean projects. KS = two-sample
-# MAGIC Kolmogorov-Smirnov statistic (0 = identical distributions, 1 = no overlap). PSI < 0.1 is stable, 0.1-0.25
-# MAGIC is a moderate shift, > 0.25 is a large shift. With thousands of rows, KS p-values are nearly always tiny, so
-# MAGIC focus on the size of the shift (KS statistic, PSI, median shift) rather than significance.
+# MAGIC Kolmogorov-Smirnov statistic (0 = identical distributions, 1 = no overlap). With thousands of rows, KS
+# MAGIC p-values are nearly always tiny, so focus on the size of the shift (KS statistic, median shift) rather than
+# MAGIC significance.
 
 # COMMAND ----------
 
@@ -627,7 +535,6 @@ for column in dist_cols + BOOLEAN_FEATURES:
             "pct_change_mean": (new_values.mean() / old_values.mean() - 1) * 100,
             "ks_stat": ks.statistic,
             "ks_pvalue": ks.pvalue,
-            "psi": population_stability_index(old_values, new_values),
         }
     )
 drift_stats = pd.DataFrame(drift_rows)
@@ -658,7 +565,6 @@ display(drift_stats.round(3))
 
 # COMMAND ----------
 
-model_pd = model_ready(ashp_raw_pd, FEATURES)
 new_pd = model_pd[model_pd["group"] == TECH_NEW]
 test_pd = new_pd.sample(frac=TEST_FRACTION, random_state=RANDOM_STATE)
 not_test_pd = model_pd.drop(index=test_pd.index)
@@ -771,18 +677,12 @@ models = {
 predictions = {name: predict(entry, test_pd) for name, entry in models.items()}
 y_test = test_pd[TARGET]
 
-comparison_rows = []
-for name, preds in predictions.items():
-    ci_low, ci_high = bootstrap_mae_ci(y_test, preds["predicted"])
-    comparison_rows.append(
-        {
-            "model": name,
-            **compute_metrics(y_test, preds["predicted"], preds["lower"], preds["upper"]),
-            "MAE_95ci_low": ci_low,
-            "MAE_95ci_high": ci_high,
-        }
-    )
-comparison = pd.DataFrame(comparison_rows).set_index("model")
+comparison = pd.DataFrame(
+    {
+        name: compute_metrics(y_test, preds["predicted"], preds["lower"], preds["upper"])
+        for name, preds in predictions.items()
+    }
+).T.rename_axis("model")
 display(comparison.round(3).reset_index())
 
 # COMMAND ----------
@@ -792,11 +692,8 @@ for ax, metric in zip(axes, ["MAE", "MDAPE", "RMSE"]):
     positions = np.arange(len(comparison))
     colors = [MODEL_COLORS[name] for name in comparison.index]
     ax.bar(positions, comparison[metric], color=colors, edgecolor="white", linewidth=2)
-    if metric == "MAE":
-        # Bootstrap 95% CI whiskers
-        ax.vlines(positions, comparison["MAE_95ci_low"], comparison["MAE_95ci_high"], color="#333333", lw=1)
     ax.set_xticks(positions, comparison.index, rotation=15)
-    ax.set(xlabel="", title=metric + (" (95% bootstrap CI)" if metric == "MAE" else ""))
+    ax.set(xlabel="", title=metric)
 plt.suptitle(f"Test set: {len(test_pd)} new TECH Clean projects (lower is better)")
 plt.tight_layout()
 plt.show()
