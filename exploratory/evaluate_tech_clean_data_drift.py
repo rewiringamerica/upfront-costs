@@ -4,32 +4,25 @@
 # MAGIC
 # MAGIC ### Goal
 # MAGIC We pulled a new batch of TECH Clean CA data (TECH last updated 10/20/2026). The previous pull was 3/19/2024.
-# MAGIC This notebook asks:
-# MAGIC 1. **Data drift**: how do projects starting on/after 2024-03-19 ("new") differ from projects starting before
-# MAGIC    2024-03-19 ("old")?
-# MAGIC 2. **Model performance on new data**: on one shared test set of new TECH Clean projects, how do these
-# MAGIC    models compare?
-# MAGIC    - `ashp_model_v1.5.1`: the production model, trained on the previous pull.
-# MAGIC    - **v1.6.0 all data**: retrained here on all data, including the new batch.
-# MAGIC    - **v1.6.0 recent data**: retrained here on TECH Clean projects from 2023 onward plus MassSave projects
-# MAGIC      from 2017 onward.
+# MAGIC This notebook checks:
+# MAGIC 1. **Data drift**: how do ASHP installs in the new batch differ from ASHP installs in the current dataset?
+# MAGIC 2. **Model performance on new data**: on one shared test set of new TECH Clean projects, how do the following models compare:
+# MAGIC    - `ashp_model_v1.5.1`: current production model
+# MAGIC    - **v1.6.0 all data**: new model retrained all data including the new batch.
+# MAGIC    - **v1.6.0 recent data**: new model retrained here on a newer subset of all data (TECH Clean projects since 2023 and MassSave projects since 2017).
 # MAGIC
-# MAGIC   We train the v1.6.0 candidates here instead of using their logged MLflow runs, so we control the split
-# MAGIC   and no test project is in any model's training data. Logged MLflow metrics are not used.
+# MAGIC   Training the v1.6.0 candidates here instead of using their logged MLflow runs helps us use a consistent train/val/test split.
 # MAGIC
 # MAGIC ### Metrics
-# MAGIC We use the same definitions as `src/modeling_util.ModelHelper`:
-# MAGIC - **MAE**: *median* absolute error (`sklearn.metrics.median_absolute_error`).
-# MAGIC - **MDAPE**: median absolute percentage error.
-# MAGIC - **RMSE**: root mean squared error.
-# MAGIC
-# MAGIC We also report the median signed error (actual - predicted; positive means the model under-predicts) and how
-# MAGIC often the actual cost falls inside the predicted 20th-80th percentile band (60% for a calibrated model).
+# MAGIC The same metrics are used as in `src/modeling_util.ModelHelper`:
+# MAGIC - **MAE**: median absolute error
+# MAGIC - **MDAPE**: median absolute percentage error
+# MAGIC - **RMSE**: root mean squared error
 # MAGIC
 # MAGIC ### Inputs
-# MAGIC - `processed.upfront_costs.ashp_training_features` (this branch, via `MODE`)
-# MAGIC - `processed.upfront_costs.techcleanca` (this branch, via `MODE`): used for exact project start dates
-# MAGIC - `processed.upfront_costs.ashp_training_features` (production): used for the PPI basis of v1.5.1
+# MAGIC - `test.upfront_costs.ashp_training_features_ryan_update_tech_clean_data`
+# MAGIC - `test.upfront_costs.techcleanca_ryan_update_tech_clean_data`
+# MAGIC - `processed.upfront_costs.ashp_training_features`: used for the PPI basis of v1.5.1
 # MAGIC - MLflow experiment `/Shared/upfront_cost_ashp_model`: run `ashp_model_v1.5.1`
 
 # COMMAND ----------
@@ -69,12 +62,11 @@ MODE = dbutils.widgets.get("mode")
 
 # COMMAND ----------
 
-# Projects starting on/after this date are "new" (this was the date of the previous TECH Clean pull)
+# Projects starting on/after this date are part of the "new" batch
 CUTOFF_DATE = pd.Timestamp("2024-03-19")
 
 # The "recent data" candidate trains on TECH Clean projects since 2023 plus MassSave projects since 2017 (MassSave
-# is all pre-2023, but is kept for geographic diversity and to hedge against TECH Clean-specific biases). The filter
-# is on the `year` column of the training features table.
+# is all pre-2023, but is kept for geographic diversity and to hedge against TECH Clean-specific biases).
 RECENT_TECH_CLEAN_START_YEAR = 2023
 RECENT_MASS_SAVE_START_YEAR = 2017
 
@@ -90,7 +82,7 @@ V160_RECENT = "v1.6.0 recent data"
 # training features table (see Section 3b). Set it here to override.
 V151_PPI_BASIS_OVERRIDE = None
 
-# Training setup, mirrored from `src/2_train/train_ashp_quantile_regressor.py` and `ModelHelper`
+# Training setup, based on `src/2_train/train_ashp_quantile_regressor.py` and `ModelHelper`
 TARGET = "project_cost_adjusted"
 BOOLEAN_FEATURES = ["ducted", "had_duct_replacement", "had_panel_upgrade"]
 NUMERIC_FEATURES = ["heating_capacity_tons", "sqft", "seer", "hspf_region_iv"]
@@ -102,7 +94,7 @@ FEATURES = [
     "had_duct_replacement",
     "had_panel_upgrade",
     "ducted",
-]  # same order as the training script
+]
 QUANTILES = [0.20, 0.5, 0.80]
 L1_ALPHAS = [0.001, 0.01, 0.1, 1, 5]  # hyperparameter grid for `QuantileRegressor(alpha=...)`
 CV_FOLDS = 5
@@ -120,7 +112,7 @@ TECH_OLD = "TECH Clean, started < 2024-03-19"
 TECH_NEW = "TECH Clean, started >= 2024-03-19"
 GROUP_ORDER = [TECH_OLD, TECH_NEW]  # groups compared in the data drift section
 
-# Fixed categorical colors: color follows the entity across every chart
+# Colormap
 GROUP_COLORS = {TECH_OLD: "#257de0", TECH_NEW: "#f47230"}
 MODEL_COLORS = {V151: "#257de0", V160_ALL: "#f47230", V160_RECENT: "#00b894"}
 
@@ -424,7 +416,7 @@ def predict(model_entry: dict, pdf: pd.DataFrame) -> pd.DataFrame:
 
 # COMMAND ----------
 
-# ASHP training features (TECH Clean + MassSave), exactly as the training script reads them
+# ASHP training features
 ashp_features_table = sparkdb.modify_db_table_name("processed.upfront_costs.ashp_training_features", MODE)
 ashp_raw_pd = spark.table(ashp_features_table).toPandas()
 
@@ -485,11 +477,10 @@ display(
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 1. Data Drift: New vs. Old Projects
+# MAGIC ## 1. Data Drift: New vs. Old TECH Clean Projects
 # MAGIC
 # MAGIC We compare TECH Clean projects that started before 2024-03-19 ("old") with those that started on/after it
-# MAGIC ("new"). MassSave projects are all old and come from a different program in a different market, so they are
-# MAGIC left out of this section.
+# MAGIC ("new").
 # MAGIC
 # MAGIC Distributions use rows inside the training script's square footage and cost ranges, including rows with
 # MAGIC missing features.
@@ -512,7 +503,7 @@ display(stage_counts.reset_index(names="group"))
 
 # COMMAND ----------
 
-# MAGIC %md ### 1a. Volume and cost over time (TECH Clean)
+# MAGIC %md ### 1a. Volume and cost over time
 
 # COMMAND ----------
 
@@ -558,25 +549,8 @@ plt.show()
 
 # COMMAND ----------
 
-# MAGIC %md ### 1b. Summary statistics by group
-
-# COMMAND ----------
-
-summary_cols = ["project_cost_raw", TARGET] + NUMERIC_FEATURES
-summary = (
-    drift_pd.groupby("group")[summary_cols]
-    .describe(percentiles=[0.25, 0.5, 0.75])
-    .stack(level=0)[["count", "mean", "25%", "50%", "75%"]]
-    .unstack(level=0)
-    .swaplevel(axis=1)
-    .reindex(columns=GROUP_ORDER, level=0)
-)
-display(summary.round(2).reset_index(names="variable"))
-
-# COMMAND ----------
-
-
-# MAGIC %md ### 1c. Distributions of the target and features
+# MAGIC
+# MAGIC %md ### 1b. Distributions of the target and features
 
 # COMMAND ----------
 
@@ -639,7 +613,7 @@ plt.show()
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ### 1d. Drift statistics
+# MAGIC ### 1c. Drift statistics
 # MAGIC
 # MAGIC For each variable, we compare new TECH Clean projects against old TECH Clean projects. KS = two-sample
 # MAGIC Kolmogorov-Smirnov statistic (0 = identical distributions, 1 = no overlap). PSI < 0.1 is stable, 0.1-0.25
@@ -673,17 +647,24 @@ display(drift_stats.round(3))
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 2. Train/Test Split
+# MAGIC ## 2. Model evaluation
 # MAGIC
-# MAGIC Every model is scored on the same test set: a random `TEST_FRACTION` of the model-ready new TECH Clean
+# MAGIC Now that we have a better understanding of data drift, we want to evaluate the performance of our current production model and potential new models on the new batch of data.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ### 2a. Train/Test Split
+# MAGIC
+# MAGIC Every model is scored on the same test set: a random `TEST_FRACTION` of the new TECH Clean
 # MAGIC projects. v1.5.1 was trained on the 2024-03-19 pull, and both v1.6.0 candidates are trained below with the
 # MAGIC test set removed, so no model has seen any test project.
 # MAGIC
 # MAGIC Training sets (both exclude the test set):
-# MAGIC - **v1.6.0 all data**: every other model-ready row (all MassSave, all TECH Clean).
+# MAGIC - **v1.6.0 all data**: every other project (all MassSave, all TECH Clean).
 # MAGIC - **v1.6.0 recent data**: TECH Clean projects from 2023 onward plus MassSave projects from 2017 onward.
 # MAGIC
-# MAGIC Validation: as in the production training script, hyperparameters are chosen by `CV_FOLDS`-fold
+# MAGIC Validation: as in the production training script, hyperparameters are chosen by
 # MAGIC cross-validation within each training set.
 
 # COMMAND ----------
@@ -714,9 +695,7 @@ display(split_counts.reset_index(names="group"))
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 3. Models
-# MAGIC
-# MAGIC ### 3a. Train the v1.6.0 candidates
+# MAGIC ### 2b. Train the v1.6.0 candidates
 # MAGIC
 # MAGIC Same model, hyperparameter grid, and scorer as `src/2_train/train_ashp_quantile_regressor.py`. These models
 # MAGIC are not logged to MLflow.
@@ -744,7 +723,7 @@ for name, search in searches.items():
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ### 3b. Load the production model (v1.5.1)
+# MAGIC ### 2c. Load the production model (v1.5.1)
 # MAGIC
 # MAGIC **Dollar basis.** `project_cost_adjusted` scales each project to the *latest* producer price index (PPI)
 # MAGIC available when the features table was built. v1.5.1 learned costs in its own (older) PPI dollars, while this
@@ -796,7 +775,7 @@ models = {
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 4. Comparison on the Test Set (New TECH Clean Projects)
+# MAGIC ### 2d. Comparing model predictions on new TECH Clean Projects
 
 # COMMAND ----------
 
