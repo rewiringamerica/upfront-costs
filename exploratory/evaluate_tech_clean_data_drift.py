@@ -21,7 +21,6 @@
 # MAGIC
 # MAGIC ### Inputs
 # MAGIC - `test.upfront_costs.ashp_training_features_ryan_update_tech_clean_data`
-# MAGIC - `test.upfront_costs.techcleanca_ryan_update_tech_clean_data`
 # MAGIC - `processed.upfront_costs.ashp_training_features`: used for the PPI basis of v1.5.1
 # MAGIC - MLflow experiment `/Shared/upfront_cost_ashp_model`: run `ashp_model_v1.5.1`
 
@@ -62,8 +61,9 @@ MODE = dbutils.widgets.get("mode")
 
 # COMMAND ----------
 
-# Projects starting on/after this date are part of the "new" batch
-CUTOFF_DATE = pd.Timestamp("2024-03-19")
+# Projects starting in or after this month are part of the "new" batch. The previous pull (2024-03-19) had no
+# projects after 2024-02-16, so v1.5.1 did not see any "new" project.
+CUTOFF_MONTH = pd.Timestamp("2024-03-01")
 
 # The "recent data" candidate trains on TECH Clean projects since 2023 plus MassSave projects since 2017 (MassSave
 # is all pre-2023, but is kept for geographic diversity and to hedge against TECH Clean-specific biases).
@@ -108,8 +108,8 @@ MIN_BIN_COUNT = 20
 
 # Data groups
 MASS = "MassSave (all old)"
-TECH_OLD = "TECH Clean, started < 2024-03-19"
-TECH_NEW = "TECH Clean, started >= 2024-03-19"
+TECH_OLD = "TECH Clean, started through Feb 2024"
+TECH_NEW = "TECH Clean, started Mar 2024 or later"
 GROUP_ORDER = [TECH_OLD, TECH_NEW]  # groups compared in the data drift section
 
 # Colormap
@@ -420,41 +420,34 @@ def predict(model_entry: dict, pdf: pd.DataFrame) -> pd.DataFrame:
 ashp_features_table = sparkdb.modify_db_table_name("processed.upfront_costs.ashp_training_features", MODE)
 ashp_raw_pd = spark.table(ashp_features_table).toPandas()
 
-# Exact project start/end dates come from the processed TECH Clean table, since the features table keeps only
-# year and month
-techclean_table = sparkdb.modify_db_table_name("processed.upfront_costs.techcleanca", MODE)
-tech_dates = (
-    spark.table(techclean_table).select("id", "start_date", "end_date").toPandas().drop_duplicates("id").set_index("id")
-)
-
 # COMMAND ----------
 
 
 def add_period(pdf: pd.DataFrame) -> pd.DataFrame:
     """
-    Add each project's start date and its old/new data group.
+    Add each project's start month and its old/new data group.
 
-    The start date falls back to the end date when the start date is missing (as in `process_tech_clean_ca`).
-    Non-TECH Clean (MassSave) projects all pre-date 2022, so they are all "old".
+    `year` and `month` come from the project start date, falling back to the end date when the start date is
+    missing (see `process_tech_clean_ca`). Non-TECH Clean (MassSave) projects all pre-date 2022, so they are all
+    "old".
 
     Parameters
     ----------
     pdf : pandas.DataFrame
-        Rows from a training features table with `id` and `program` columns.
+        Rows from a training features table with `year`, `month`, and `program` columns.
 
     Returns
     -------
     pandas.DataFrame
-        `pdf` with `start_date`, `date_source`, and `group` columns added.
+        `pdf` with `start_month` (first day of the start month) and `group` columns added.
     """
     pdf = pdf.copy()
-    start = pd.to_datetime(pdf["id"].map(tech_dates["start_date"]))
-    end = pd.to_datetime(pdf["id"].map(tech_dates["end_date"]))
-    pdf["start_date"] = start.fillna(end)
-    pdf["date_source"] = np.select([start.notna(), end.notna()], ["start_date", "end_date"], default="missing")
+    pdf["start_month"] = pd.to_datetime(
+        {"year": pd.to_numeric(pdf["year"]), "month": pd.to_numeric(pdf["month"]), "day": 1}, errors="coerce"
+    )
     is_tech = pdf["program"] == "techclean_ca"
     pdf["group"] = np.select(
-        [~is_tech, pdf["start_date"] >= CUTOFF_DATE, pdf["start_date"] < CUTOFF_DATE],
+        [~is_tech, pdf["start_month"] >= CUTOFF_MONTH, pdf["start_month"] < CUTOFF_MONTH],
         [MASS, TECH_NEW, TECH_OLD],
         default="TECH Clean, no date",
     )
@@ -465,13 +458,9 @@ ashp_raw_pd = add_period(ashp_raw_pd)
 
 # COMMAND ----------
 
-# How many projects are in each group, and how was the start date determined?
+# How many projects are in each group?
 display(
-    ashp_raw_pd.groupby(["program", "group", "date_source"])
-    .size()
-    .rename("n_projects")
-    .reset_index()
-    .sort_values(["program", "group"])
+    ashp_raw_pd.groupby(["program", "group"]).size().rename("n_projects").reset_index().sort_values(["program", "group"])
 )
 
 # COMMAND ----------
@@ -479,8 +468,8 @@ display(
 # MAGIC %md
 # MAGIC ## 1. Data Drift: New vs. Old TECH Clean Projects
 # MAGIC
-# MAGIC We compare TECH Clean projects that started before 2024-03-19 ("old") with those that started on/after it
-# MAGIC ("new").
+# MAGIC We compare TECH Clean projects that started through Feb 2024 ("old") with those that started in Mar 2024 or
+# MAGIC later ("new").
 # MAGIC
 # MAGIC Distributions use rows inside the training script's square footage and cost ranges, including rows with
 # MAGIC missing features.
@@ -510,7 +499,7 @@ display(stage_counts.reset_index(names="group"))
 tech_quarterly = (
     ashp_raw_pd[ashp_raw_pd["program"] == "techclean_ca"]
     .assign(
-        quarter=lambda df: df["start_date"].dt.to_period("Q").dt.to_timestamp(),
+        quarter=lambda df: df["start_month"].dt.to_period("Q").dt.to_timestamp(),
         cost=lambda df: pd.to_numeric(df[TARGET]),
     )
     .groupby("quarter")
@@ -540,8 +529,8 @@ ax_cost.plot(
 )
 ax_cost.set(ylabel="Adjusted project cost ($)", title="TECH Clean adjusted project cost by start quarter")
 for ax in (ax_n, ax_cost):
-    ax.axvline(CUTOFF_DATE, color="#555555", ls="--", lw=1)
-ax_n.text(CUTOFF_DATE, ax_n.get_ylim()[1] * 0.95, "  previous pull (2024-03-19)", va="top", fontsize=9, color="#555555")
+    ax.axvline(CUTOFF_MONTH, color="#555555", ls="--", lw=1)
+ax_n.text(CUTOFF_MONTH, ax_n.get_ylim()[1] * 0.95, "  old/new cutoff (Mar 2024)", va="top", fontsize=9, color="#555555")
 ax_cost.legend(loc="upper left", frameon=False)
 ax_cost.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 plt.tight_layout()
@@ -828,7 +817,7 @@ plt.show()
 # COMMAND ----------
 
 # Does any model drift over the new period? Median residual by project start quarter.
-quarter = test_pd["start_date"].dt.to_period("Q").dt.to_timestamp()
+quarter = test_pd["start_month"].dt.to_period("Q").dt.to_timestamp()
 quarter_counts = quarter.value_counts()
 fig, ax = plt.subplots(figsize=(10, 4.5))
 for name, preds in predictions.items():
