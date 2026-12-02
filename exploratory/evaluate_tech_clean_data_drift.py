@@ -478,6 +478,45 @@ plt.show()
 
 # COMMAND ----------
 
+# MAGIC %md
+# MAGIC What is going on with the project cost spike around $5k?
+
+# COMMAND ----------
+
+drift_pd_new = drift_pd[(drift_pd["year"] > 2024) | ((drift_pd["year"] == 2024) & (drift_pd["month"] >= 3))]
+drift_pd_new["project_cost_raw"].value_counts().head()
+
+# COMMAND ----------
+
+# We can look into whether this is driven by particular contractor(s) by retrieving the raw data
+spark.table("test.upfront_costs.techcleanca_ryan_update_tech_clean_data").filter(
+    # Choosing some of the project cost values with the highest bunching
+    (F.col("project_cost_raw").isin([8200, 8000, 8090]))
+    # Looking just at HVAC projects in the new batch
+    & (F.col("start_date") >= F.to_date(F.lit("2024-03-01")))
+    & (F.col("product_type") != "HPWH")
+).groupBy(
+    "contractor_index",
+    "installed_equipment_description",
+    "project_cost_raw",
+    "equipment_cost_dollars",
+    "incentive_1_dollars",
+).agg(
+    F.count("*").alias("count"),
+    F.countDistinct("project_site_index").alias("unique_project_sites"),
+    F.collect_set("hvac_equipment_type").alias("unique_hvac_types"),
+    F.collect_set("incentive_1_funder").alias("unique_funders"),
+    F.collect_set("heating_capacity_tons").alias("unique_heating_capacities"),
+).orderBy(F.desc("count")).display()
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC There's something odd going on with this cost data, particularly for contractors 420, 567, and 525. We can cross-reference their `claim_id` values with [TECH Contractor Data](https://techcleanca.com/heat-pump-data/contractor-data/#:~:text=TECH%20Clean%20California%20Workforce%20Feedback) to identify them: "RBFunding LLC - Karl R. Bonham Inc.", "Titanium Power Inc.", and "Jesus Army Construction Inc.". All in SoCal.
+# MAGIC There are sufficient records for these contractors that we should probably do something about it. For now I'd advocate for filtering out their records, and potentially reaching out to TECH Clean to ask for an explanation if we want to add them back in. My concern is that either (a) these records had the incentive amount entered into the project cost column, instead of the actual project cost; or (b) the contractors manipulated the project cost to meet the full available incentive amount (see [HEEHRA Rebates](https://techcleanca.com/incentives/heehrarebates/)). Either is no bueno for our model.
+
+# COMMAND ----------
+
 binary_rates = (
     drift_pd.groupby("group")[BOOLEAN_FEATURES]
     .mean()  # NaN-aware: share of non-missing rows that are 1
