@@ -18,10 +18,10 @@
 
 # COMMAND ----------
 
-import pyspark.sql.functions as F
-import seaborn as sns
 import matplotlib.pyplot as plt
 import pandas as pd
+import pyspark.sql.functions as F
+import seaborn as sns
 
 # COMMAND ----------
 
@@ -101,7 +101,7 @@ new_hpwh_data = new_hpwh_data.filter(F.col("post_cutoff"))
 # MAGIC %md
 # MAGIC ### Analyze
 # MAGIC
-# MAGIC Our simple model currently takes the median of HPWH project costs for projects which replaced NG water heaters, so this is the primary quantity we're interested in.  
+# MAGIC Our simple model currently takes the median of HPWH project costs for projects which replaced NG water heaters, so this is the primary quantity we're interested in.
 
 # COMMAND ----------
 
@@ -109,6 +109,7 @@ old_hpwh_data.groupBy("previous_wh_fuel_type").count().orderBy(F.desc("count")).
 new_hpwh_data.groupBy("previous_wh_fuel_type").count().orderBy(F.desc("count")).display()
 
 # COMMAND ----------
+
 
 def get_percentiles(df, groupby_cols, percentile_values=[0.25, 0.5, 0.75]):
     """
@@ -136,6 +137,7 @@ def get_percentiles(df, groupby_cols, percentile_values=[0.25, 0.5, 0.75]):
         df_grouped = df_grouped.withColumn(colname, df_grouped.cost_percentiles[i])
 
     return df_grouped.drop("cost_percentiles")
+
 
 # COMMAND ----------
 
@@ -211,7 +213,7 @@ aggs = [
     F.mean("rated_storage_volume_gal"),
     F.mean("count_units_installed"),
     F.mean("hpwh_norm_cost_dollars_gal"),
-    F.mean(F.col("emergency_replacement").cast("integer")).alias("emergency_replacement")
+    F.mean(F.col("emergency_replacement").cast("integer")).alias("emergency_replacement"),
 ]
 old_processed_hpwh_data.agg(*aggs).display()
 new_processed_hpwh_data.agg(*aggs).display()
@@ -271,7 +273,7 @@ ax[1].set_ylabel("Mean HPWH Incentives per project")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC Interestingly, it looks like there was an increase in both TECH Clean-funded projects and a massive spike in SGIP-funded projects around the end of 2023. Incentives for the two programs have more or less been consistent over time. It's a little unclear why there as no TECH Clean spike in early 2025 and no SGIP spike in early 2026. 
+# MAGIC Interestingly, it looks like there was an increase in both TECH Clean-funded projects and a massive spike in SGIP-funded projects around the end of 2023. Incentives for the two programs have more or less been consistent over time. It's a little unclear why there as no TECH Clean spike in early 2025 and no SGIP spike in early 2026.
 
 # COMMAND ----------
 
