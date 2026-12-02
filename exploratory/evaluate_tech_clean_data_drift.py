@@ -21,6 +21,8 @@
 # MAGIC
 # MAGIC ### Inputs
 # MAGIC - `test.upfront_costs.ashp_training_features_ryan_update_tech_clean_data`
+# MAGIC - `raw.upfront_costs.tech_working_dataset_single_family_2026_10_20`: used to inspect flagged contractors
+# MAGIC - `processed.upfront_costs.techcleanca`: used to look up projects from flagged contractors
 # MAGIC - `processed.upfront_costs.ashp_training_features`: used for the PPI basis of v1.5.1
 # MAGIC - MLflow experiment `/Shared/upfront_cost_ashp_model`: run `ashp_model_v1.5.1`
 
@@ -44,6 +46,7 @@ from sklearn.metrics import make_scorer, mean_squared_error, median_absolute_err
 from sklearn.model_selection import RandomizedSearchCV
 from skpro.regression.multiquantile import MultipleQuantileRegressor
 
+from dmlutils import data_cleaning_utils as dcutil
 from dmlutils import sparkdb
 
 from src.modeling_util import ModelHelper
@@ -102,6 +105,10 @@ CV_FOLDS = 5
 # Share of new TECH Clean projects held out as the shared test set
 TEST_FRACTION = 0.2
 RANDOM_STATE = 42
+
+# Raw TECH Clean data, and contractors whose project costs look unreliable (see Section 1b)
+TECH_RAW_TABLE = "raw.upfront_costs.tech_working_dataset_single_family_2026_10_20"
+FLAGGED_CONTRACTOR_INDICES = [420, 525, 567]
 
 # Minimum number of projects for a quarter to be shown in binned charts
 MIN_BIN_COUNT = 20
@@ -359,6 +366,21 @@ ashp_raw_pd = add_period(ashp_raw_pd)
 
 # COMMAND ----------
 
+# Flag projects from contractors with unreliable project costs (see Section 1b), so they can be dropped from the
+# training sets in Section 2. The training features table has no contractor column, but its `id` is carried over
+# unchanged from the processed TECH Clean table.
+tech_processed_table = sparkdb.modify_db_table_name("processed.upfront_costs.techcleanca", MODE)
+flagged_ids = (
+    spark.table(tech_processed_table)
+    .filter(F.col("contractor_index").isin(FLAGGED_CONTRACTOR_INDICES))
+    .select("id")
+    .toPandas()["id"]
+)
+ashp_raw_pd["flagged_contractor"] = ashp_raw_pd["id"].isin(flagged_ids)
+display(ashp_raw_pd.groupby("group")["flagged_contractor"].sum().rename("n_flagged_projects").reset_index())
+
+# COMMAND ----------
+
 # How many projects are in each group?
 display(
     ashp_raw_pd.groupby(["program", "group"])
@@ -479,26 +501,27 @@ plt.show()
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC What is going on with the project cost spike around $5k?
+# MAGIC What is going on with the project cost spike around $8k?
 
 # COMMAND ----------
 
-drift_pd_new = drift_pd[(drift_pd["year"] > 2024) | ((drift_pd["year"] == 2024) & (drift_pd["month"] >= 3))]
+drift_pd_new = drift_pd[drift_pd["group"] == TECH_NEW]
 drift_pd_new["project_cost_raw"].value_counts().head()
 
 # COMMAND ----------
 
 # We can look into whether this is driven by particular contractor(s) by retrieving the raw data
-spark.table("test.upfront_costs.techcleanca_ryan_update_tech_clean_data").filter(
+tech_raw = dcutil.clean_colnames(spark.table(TECH_RAW_TABLE))
+tech_raw.filter(
     # Choosing some of the project cost values with the highest bunching
-    (F.col("project_cost_raw").isin([8200, 8000, 8090]))
+    (F.col("total_project_cost_dollars").isin([8200, 8000, 8090]))
     # Looking just at HVAC projects in the new batch
-    & (F.col("start_date") >= F.to_date(F.lit("2024-03-01")))
-    & (F.col("product_type") != "HPWH")
+    & (F.to_date("installation_start_date", "M/d/yy") >= F.lit(CUTOFF_MONTH.date()))
+    & (F.col("program_name") != "TECH Clean California - Heat Pump Water Heating")
 ).groupBy(
     "contractor_index",
     "installed_equipment_description",
-    "project_cost_raw",
+    F.col("total_project_cost_dollars").alias("project_cost_raw"),
     "equipment_cost_dollars",
     "incentive_1_dollars",
 ).agg(
@@ -507,13 +530,20 @@ spark.table("test.upfront_costs.techcleanca_ryan_update_tech_clean_data").filter
     F.collect_set("hvac_equipment_type").alias("unique_hvac_types"),
     F.collect_set("incentive_1_funder").alias("unique_funders"),
     F.collect_set("heating_capacity_tons").alias("unique_heating_capacities"),
-).orderBy(F.desc("count")).display()
+).orderBy(
+    F.desc("count")
+).display()
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC There's something odd going on with this cost data, particularly for contractors 420, 567, and 525. We can cross-reference their `claim_id` values with [TECH Contractor Data](https://techcleanca.com/heat-pump-data/contractor-data/#:~:text=TECH%20Clean%20California%20Workforce%20Feedback) to identify them: "RBFunding LLC - Karl R. Bonham Inc.", "Titanium Power Inc.", and "Jesus Army Construction Inc.". All in SoCal.
-# MAGIC There are sufficient records for these contractors that we should probably do something about it. For now I'd advocate for filtering out their records, and potentially reaching out to TECH Clean to ask for an explanation if we want to add them back in. My concern is that either (a) these records had the incentive amount entered into the project cost column, instead of the actual project cost; or (b) the contractors manipulated the project cost to meet the full available incentive amount (see [HEEHRA Rebates](https://techcleanca.com/incentives/heehrarebates/)). Either is no bueno for our model.
+# MAGIC There are sufficient records for these contractors that we should probably do something about it. For now I'd advocate for filtering out their records (`FLAGGED_CONTRACTOR_INDICES`), and potentially reaching out to TECH Clean to ask for an explanation if we want to add them back in. My concern is that either (a) these records had the incentive amount entered into the project cost column, instead of the actual project cost; or (b) the contractors manipulated the project cost to meet the full available incentive amount (see [HEEHRA Rebates](https://techcleanca.com/incentives/heehrarebates/)). Either is no bueno for our model.
+
+# COMMAND ----------
+
+# How many raw records do the flagged contractors have?
+display(tech_raw.filter(F.col("contractor_index").isin(FLAGGED_CONTRACTOR_INDICES)).groupBy("contractor_index").count())
 
 # COMMAND ----------
 
@@ -595,6 +625,9 @@ display(drift_stats.round(3))
 # MAGIC projects. v1.5.1 was trained on the 2024-03-19 pull, and both v1.6.0 candidates are trained below with the
 # MAGIC test set removed, so no model has seen any test project.
 # MAGIC
+# MAGIC Projects from the contractors flagged in Section 1b are dropped before splitting, so they are in neither the
+# MAGIC test set nor the training sets.
+# MAGIC
 # MAGIC Training sets (both exclude the test set):
 # MAGIC - **v1.6.0 all data**: every other project (all MassSave, all TECH Clean).
 # MAGIC - **v1.6.0 recent data**: TECH Clean projects from 2023 onward plus MassSave projects from 2017 onward.
@@ -604,9 +637,12 @@ display(drift_stats.round(3))
 
 # COMMAND ----------
 
-new_pd = model_pd[model_pd["group"] == TECH_NEW]
+eval_pd = model_pd[~model_pd["flagged_contractor"]]
+print(f"Dropped {len(model_pd) - len(eval_pd)} flagged-contractor projects before the train/test split")
+
+new_pd = eval_pd[eval_pd["group"] == TECH_NEW]
 test_pd = new_pd.sample(frac=TEST_FRACTION, random_state=RANDOM_STATE)
-not_test_pd = model_pd.drop(index=test_pd.index)
+not_test_pd = eval_pd.drop(index=test_pd.index)
 
 train_sets = {
     V160_ALL: not_test_pd,
