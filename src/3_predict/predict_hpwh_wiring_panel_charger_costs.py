@@ -285,6 +285,9 @@ buildings_with_l2_costs = (
 WIRING_COST_MEDIAN = 750.0
 WIRING_COST_20PERCENTILE = 500.0
 WIRING_COST_80PERCENTILE = 1000.0
+# Just placeholders, not used downstream
+WIRING_COST_25PERCENTILE = 550.0
+WIRING_COST_75PERCENTILE = 950.0
 
 # Create a Spark DataFrame for wiring cost data with the specified schema and values
 wiring_upfront_cost = spark.createDataFrame(
@@ -292,6 +295,8 @@ wiring_upfront_cost = spark.createDataFrame(
         (
             WIRING_COST_MEDIAN,
             WIRING_COST_20PERCENTILE,
+            WIRING_COST_25PERCENTILE,
+            WIRING_COST_75PERCENTILE,
             WIRING_COST_80PERCENTILE,
             "240V Circuit",
         ),
@@ -300,6 +305,8 @@ wiring_upfront_cost = spark.createDataFrame(
         [
             StructField("upfront_cost_median", DoubleType(), True),
             StructField("upfront_cost_20percentile", DoubleType(), True),
+            StructField("upfront_cost_25percentile", DoubleType(), True),
+            StructField("upfront_cost_75percentile", DoubleType(), True),
             StructField("upfront_cost_80percentile", DoubleType(), True),
             StructField("appliance_option", StringType(), True),
         ]
