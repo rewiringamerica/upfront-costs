@@ -282,9 +282,9 @@ buildings_with_l2_costs = (
 
 # COMMAND ----------
 
-WIRING_COST_MEDIAN = 750
-WIRING_COST_20PERCENTILE = 500
-WIRING_COST_80PERCENTILE = 1000
+WIRING_COST_MEDIAN = 750.0
+WIRING_COST_20PERCENTILE = 500.0
+WIRING_COST_80PERCENTILE = 1000.0
 
 # Create a Spark DataFrame for wiring cost data with the specified schema and values
 wiring_upfront_cost = spark.createDataFrame(
