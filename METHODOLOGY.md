@@ -74,10 +74,18 @@ We use the [TECH Clean California](https://techcleanca.com/public-data/maps-and-
 
 We subtract the circuit cost (see Panels & Wiring below) from the median and quartile costs for switching from a fossil fuel water heater to represent the cost of the water heater alone, without the cost of the circuit. We use this approach rather than directly reporting the cost of electric resistance replacement because the TECH Clean California dataset has many more datapoints from households switching from fossil fuel water heaters, so the distribution more accurately captures the range of costs that a household may experience when installing a HPWH.
 
-### Wiring
+### Wiring (Branch circuits)
 
-Wiring upfront costs are estimated as the difference in median upfront cost between TECH Clean CA projects replacing an electric resistance water
-heater and projects replacing a gas water heater. This assumes that every gas water heater replacement requires a new branch circuit (wiring), and every ER water heater replacement does not, and the only systematic difference in upfront cost between the two is attributable to the branch circuit.
+Electrifying an end use that has no dedicated 240V circuit requires adding a new dedicated branch circuit to it. We currently estimate a national median upfront cost of $750 [$500-$1,000] for labor and materials (excluding permitting/inspection costs to avoid double-counting downstream). This value is derived from third-party per-circuit price estimates:
+
+| Source | Figure | Notes | Published |
+| --- | --- | --- | --- |
+| [Homewyse](https://www.homewyse.com/services/cost_to_install_appliance_circuit.html) | $741 to $910 per appliance circuit | Sum of basic labor costs derived from BLS wage data and material costs from and retailer material pricing | 2026 |
+| [LBNL](https://www.energystar.gov/sites/default/files/asset/document/Reducing%20the%20Cost%20of%20Electrification%20with%20Alternatives%20to%20Electric%20Panel%20Upgrades.pdf) | $250 to $750 | | 2023 |
+| [Angi](https://www.angi.com/articles/cost-to-install-dedicated-circuit.htm) | Labor $550 to $970, materials $100 to $150 | Implies roughly $650 to $1,120 installed | 2026 |
+| [HomeGuide](https://homeguide.com/costs/cost-to-install-a-dedicated-circuit) | National avg near $750. 30A dryer or water heater $300 to $900, 50A range $400 to $1,200 | Labor 70 to 80% of the bill, hardware $80 to $300, permit $50 to $350 per project rather than per circuit | 2026 |
+
+The 2026 sources converge around $750 nationally, with an upper range around $1,000 and lower range around $250-600.
 
 ### Panel Upgrades
 
