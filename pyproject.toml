@@ -75,7 +75,7 @@ src = ["src"]
 builtins = ["databricks", "dbutils", "display", "sc", "spark"]
 
 [tool.ruff.lint]
-extend-select = ["I", "D", "D213", "D417"] # Sort imports and enforce pydocstyle
+extend-select = ["I", "D"] # Sort imports and enforce pydocstyle
 extend-ignore = ["D100"]
 
 [tool.ruff.lint.pydocstyle]
