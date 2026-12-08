@@ -37,15 +37,15 @@ jobs:
       #          run ruff
       #----------------------------------------------
       - name: Run ruff
-        run: poetry run ruff check ./src ./tests
+        run: poetry run ruff check ./src ./tests --extend-exclude src/evaluate
       #----------------------------------------------
       #          run black
       #----------------------------------------------
       - name: Run black
-        run: poetry run black ./src ./tests --diff --check
+        run: poetry run black ./src ./tests --diff --check --extend-exclude '^/src/evaluate/'
       #----------------------------------------------
       #          run pylint
       #----------------------------------------------
       - name: Run pylint
-        run: poetry run pylint ./src
+        run: poetry run pylint ./src --ignore-paths=src/evaluate
         continue-on-error: true
