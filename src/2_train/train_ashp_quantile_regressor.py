@@ -77,19 +77,19 @@ for column in columns_to_convert:
 
 # Convert boolean features to numeric, they are currently stored as objects because of nan
 training_pd["ducted"] = np.where(
-    training_pd["ducted"] == True,  # noqa: E712
+    training_pd["ducted"] == True,
     1,
-    np.where(training_pd["ducted"] == False, 0, np.nan),  # noqa: E712
+    np.where(training_pd["ducted"] == False, 0, np.nan),
 )
 training_pd["had_duct_replacement"] = np.where(
-    training_pd["had_duct_replacement"] == True,  # noqa: E712
+    training_pd["had_duct_replacement"] == True,
     1,
-    np.where(training_pd["had_duct_replacement"] == False, 0, np.nan),  # noqa: E712
+    np.where(training_pd["had_duct_replacement"] == False, 0, np.nan),
 )
 training_pd["had_panel_upgrade"] = np.where(
-    training_pd["had_panel_upgrade"] == True,  # noqa: E712
+    training_pd["had_panel_upgrade"] == True,
     1,
-    np.where(training_pd["had_panel_upgrade"] == False, 0, np.nan),  # noqa: E712
+    np.where(training_pd["had_panel_upgrade"] == False, 0, np.nan),
 )
 
 # filter out square footage and project costs that are considered to be outliers.

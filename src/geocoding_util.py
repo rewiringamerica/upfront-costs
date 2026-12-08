@@ -93,13 +93,13 @@ class CountyGeocoder:
                         return fips_code
                     else:
                         return None
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     print(f"Error occurred during Census API call: {e}")
                     return None
 
             else:
                 return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             print(f"Error occurred during Google Geocoding API call: {e}")
             return None
 

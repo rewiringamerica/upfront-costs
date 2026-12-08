@@ -41,7 +41,7 @@ radbcluster = "==15.4.6"
 
 [tool.poetry.group.dev.dependencies]
 black = "^23.0.0"
-ruff = "^0.5.5"
+ruff = "^0.17.2"
 pytest = "^8.0.0"
 # We need keyring auth to push to our internal artifact repo.
 keyring = "^23.0.0"
@@ -71,9 +71,11 @@ line-length = 120
 [tool.ruff]
 line-length = 120
 src = ["src"]
+# Treat Databricks globals as defined builtins to avoid F821 errors
+builtins = ["databricks", "dbutils", "display", "sc", "spark"]
 
 [tool.ruff.lint]
-select = ["I", "D", "D213", "D417"] # Sort imports and enforce pydocstyle
+extend-select = ["I", "D", "D213", "D417"] # Sort imports and enforce pydocstyle
 extend-ignore = ["D100"]
 
 [tool.ruff.lint.pydocstyle]
