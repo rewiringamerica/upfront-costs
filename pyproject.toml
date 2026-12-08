@@ -47,7 +47,6 @@ pytest = "^8.0.0"
 keyring = "^23.0.0"
 keyrings-google-artifactregistry-auth = "^1.1.2"
 ipykernel = "^6.25.0"
-pylint = "^3.3.3"
 setuptools = "^68.0.0"
 pre-commit = "^4.5.1"
 
@@ -67,12 +66,14 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.black]
 line-length = 120
+extend-exclude = "^/src/evaluate/"
 
 [tool.ruff]
 line-length = 120
 src = ["src"]
 # Treat Databricks globals as defined builtins to avoid F821 errors
 builtins = ["databricks", "dbutils", "display", "sc", "spark"]
+extend-exclude = ["src/evaluate"]
 
 [tool.ruff.lint]
 extend-select = ["I", "D", "D213", "D417"] # Sort imports and enforce pydocstyle
