@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "upfront-costs"
-version = "1.5.1"
+version = "1.5.2"
 description = "Collecting, standardizing, and analyzing data on the upfront costs of electrification."
 package-mode = false
 authors = ["Ryan Treves <ryan@rewiringamerica.org>", "Miki Verma <miki@rewiringamerica.org>", "Tarren Peterson", "Talor Gruenwald"]
@@ -41,13 +41,12 @@ radbcluster = "==15.4.6"
 
 [tool.poetry.group.dev.dependencies]
 black = "^23.0.0"
-ruff = "^0.5.5"
+ruff = "^0.17.2"
 pytest = "^8.0.0"
 # We need keyring auth to push to our internal artifact repo.
 keyring = "^23.0.0"
 keyrings-google-artifactregistry-auth = "^1.1.2"
 ipykernel = "^6.25.0"
-pylint = "^3.3.3"
 setuptools = "^68.0.0"
 pre-commit = "^4.5.1"
 
@@ -67,13 +66,17 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.black]
 line-length = 120
+extend-exclude = "^/src/evaluate/"
 
 [tool.ruff]
 line-length = 120
 src = ["src"]
+# Treat Databricks globals as defined builtins to avoid F821 errors
+builtins = ["databricks", "dbutils", "display", "sc", "spark"]
+extend-exclude = ["src/evaluate"]
 
 [tool.ruff.lint]
-select = ["I", "D", "D213", "D417"] # Sort imports and enforce pydocstyle
+extend-select = ["I", "D"] # Sort imports and enforce pydocstyle
 extend-ignore = ["D100"]
 
 [tool.ruff.lint.pydocstyle]

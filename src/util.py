@@ -1,8 +1,7 @@
 """Utility functions that can be used across the upfront costs repo."""
 
-from pathlib import Path
-
 import tomllib
+from pathlib import Path
 
 
 def get_release_version() -> str:
@@ -26,6 +25,6 @@ def get_release_version() -> str:
         poetry = data["tool"].get("poetry", {})
         version = poetry.get("version")
         if version:
-            return f"v{str(version)}"
+            return f"v{version!s}"
 
     return ""
