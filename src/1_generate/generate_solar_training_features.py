@@ -92,10 +92,10 @@ solar_costs_df = (
     .filter((col("year") > 2020) & (F.col("total_installed_price") > 100))
     # To avoid the outsized impact of outliers, and given that most residential rooftop solar
     # installations are <10kw, we conservatively filter out installations >= 500 kW
-    .filter((col("system_size_kw") < 500))
+    .filter(col("system_size_kw") < 500)
     # Manual exploration of the data suggests that installations > $150/watt are serious outliers
     # and should be removed. For comparison, the median is roughly $2.40/watt.
-    .filter((col("cost_dollars_per_watt_installed") < 150))
+    .filter(col("cost_dollars_per_watt_installed") < 150)
     .select("zip_code", "month", "year", "system_size_kw", "total_installed_price")
 )
 

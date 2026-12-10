@@ -85,7 +85,7 @@ RELEASE_VERSION = util.get_release_version()
 # COMMAND ----------
 
 
-def get_percentiles(df, groupby_cols, percentile_values=[0.25, 0.5, 0.75]):
+def get_percentiles(df, groupby_cols, percentile_values: list[float] | None = None):
     """
     Get the percentiles of "project_costs" grouped over `groupby_cols`.
 
@@ -101,6 +101,8 @@ def get_percentiles(df, groupby_cols, percentile_values=[0.25, 0.5, 0.75]):
         df (pyspark.sql.dataframe.DataFrame): a PySpark dataframe with one column for each
             groupby col and for each percentile
     """
+    if percentile_values is None:
+        percentile_values = [0.25, 0.5, 0.75]
     # get the percentile estimates
     df_grouped = df.groupby(groupby_cols).agg(
         F.percentile_approx("project_cost_adjusted", percentile_values).alias("cost_percentiles")
@@ -322,7 +324,7 @@ print(
 # get the quartile estimates of cost for heat pump water heater costs replacing gas vs. replacing electric resistance
 wiring_cost_data = get_percentiles(
     df=(
-        upfront_cost_training_features.where((col("product_type") == "Heat Pump Water Heater")).where(
+        upfront_cost_training_features.where(col("product_type") == "Heat Pump Water Heater").where(
             col("previous_wh_fuel_type").isin("Natural Gas", "Electric Resistance")
         )
     ),
@@ -437,17 +439,15 @@ adjusted_location_varying_costs = (
     .where(
         # Use different RSMeans category for wiring/panel upgrade and HPWH
         (
-            (
-                (F.col("category") == "electrical, communications & util.")
-                & (
-                    F.col("appliance_option").startswith("Panel Upgrade")
-                    | F.col("appliance_option").isin(["240V Circuit", "L2 EV Charger"])
-                )
+            (F.col("category") == "electrical, communications & util.")
+            & (
+                F.col("appliance_option").startswith("Panel Upgrade")
+                | F.col("appliance_option").isin(["240V Circuit", "L2 EV Charger"])
             )
-            | (
-                (F.col("category") == "fire suppression, plumbing & hvac")
-                & (F.col("appliance_option") == "Heat Pump Water Heater")
-            )
+        )
+        | (
+            (F.col("category") == "fire suppression, plumbing & hvac")
+            & (F.col("appliance_option") == "Heat Pump Water Heater")
         )
     )
     .drop("category")
