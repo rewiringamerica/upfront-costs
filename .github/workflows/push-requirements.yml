@@ -1,4 +1,5 @@
-name: Push init script to Databricks volume
+name: Push init script and requirements file to Databricks volume
+
 
 on:
   # Note: This occurs with each push to main - no release required.
@@ -45,9 +46,11 @@ jobs:
           echo "Updated version to: $VERSION_FNAME_FORMAT"
           echo "version_fname_format=$VERSION_FNAME_FORMAT" >> $GITHUB_ENV
 
-      - name: Push init script to Databricks volume
+      - name: Push init script and requirements file to Databricks volume
         run: |
           # Update the latest version
           databricks fs cp install-db-requirements.sh dbfs:/Volumes/dataops/upfront_costs/init_scripts/ --overwrite
+          databricks fs cp requirements-db-15.4.txt dbfs:/Volumes/dataops/upfront_costs/requirements/ --overwrite
           # Also add an explicitly versioned copy
           databricks fs cp install-db-requirements.sh "dbfs:/Volumes/dataops/upfront_costs/init_scripts/install-db-requirements-${{ env.version_fname_format }}.sh" --overwrite
+          databricks fs cp requirements-db-15.4.txt "dbfs:/Volumes/dataops/upfront_costs/requirements/requirements-db-15.4-${{ env.version_gcloud_format }}.txt" --overwrite
