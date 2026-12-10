@@ -104,7 +104,7 @@ range_dryer_costs = spark.createDataFrame(
 # NOTE: these are lowest-level conditions that should apply no matter what upgrade eligibility logic is applied downstream.
 # These do not replace/represent upgrade eligibility logic.
 # Coalesce to False so buildings with null `in_electric_cooking_range_type` or `in_clothes_dryer_fuel`
-# (e.g., have gas ranges or no dryer) are treated as not already having the appliance.
+# (e.g., have non-electric ranges or no dryer) are treated as not already having the appliance.
 already_has_appliance_cond = F.coalesce(
     (
         # Don't join induction range costs to buildings with induction ranges already
