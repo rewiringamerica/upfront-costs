@@ -6,6 +6,7 @@ on:
   push:
     branches:
     - main
+    - natalie/push_requirements
   
 jobs:
   push-init-script:
