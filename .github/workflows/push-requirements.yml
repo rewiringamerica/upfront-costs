@@ -53,4 +53,4 @@ jobs:
           databricks fs cp requirements-db-15.4.txt dbfs:/Volumes/dataops/upfront_costs/requirements/ --overwrite
           # Also add an explicitly versioned copy
           databricks fs cp install-db-requirements.sh "dbfs:/Volumes/dataops/upfront_costs/init_scripts/install-db-requirements-${{ env.version_fname_format }}.sh" --overwrite
-          databricks fs cp requirements-db-15.4.txt "dbfs:/Volumes/dataops/upfront_costs/requirements/requirements-db-15.4-${{ env.version_gcloud_format }}.txt" --overwrite
+          databricks fs cp requirements-db-15.4.txt "dbfs:/Volumes/dataops/upfront_costs/requirements/requirements-db-15.4-${{ env.version_fname_format }}.txt" --overwrite
