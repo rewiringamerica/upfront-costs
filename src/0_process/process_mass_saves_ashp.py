@@ -40,7 +40,6 @@ from dmlutils import data_cleaning_utils as dcutil
 from dmlutils import hashutils, sparkdb
 
 import src.globals as G
-from src import util
 
 # COMMAND ----------
 
@@ -56,7 +55,7 @@ PRICING_PROCESSED_DATA_FPATH = G.PROCESSED_DATA_FPATH / "pricing"
 # COMMAND ----------
 
 # Load current release version to version feature table written at end of script
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version
 
 # get approximate heating tons per ksqft for MA
 # this is because MA is in 5A, so 1.7 is the tons per sqft, and then 30% more for a cold (but not dry)

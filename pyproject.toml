@@ -27,7 +27,7 @@ pyzmq = ">=25.0.0"
 skpro = "^2.10.0"
 
 # From our private repo.
-dmlutils = "^1.7.9"
+dmlutils = "^1.14.1"
 dmlbootstrap = "^0.3.1"
 
 # This is to depend on essentially all the pinned

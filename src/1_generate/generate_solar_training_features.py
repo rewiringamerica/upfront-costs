@@ -36,8 +36,6 @@ from pyspark.sql.functions import col
 # internal
 from dmlutils import sparkdb
 
-from src import util
-
 # COMMAND ----------
 
 # Set I/O mode
@@ -49,7 +47,7 @@ MODE = dbutils.widgets.get("mode")
 # COMMAND ----------
 
 # Load current release version to version feature table written at end of script
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version
 
 # COMMAND ----------
 

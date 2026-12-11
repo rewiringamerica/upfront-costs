@@ -47,8 +47,6 @@ from dmlutils.building_upgrades.upgrades import (
     national_building_metadata,
 )
 
-from src import util
-
 # COMMAND ----------
 
 # Set I/O mode
@@ -64,7 +62,7 @@ dbutils.widgets.dropdown(
 BUILDING_SET = dbutils.widgets.get("building_set")
 
 # Load current release version
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version
 
 # COMMAND ----------
 

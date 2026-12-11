@@ -43,7 +43,6 @@ from dmlutils.datasources.bls import pull_bls_inflation_indices
 from dmlutils.qa_utils import assert_unique_primary_key
 
 import src.globals as G
-from src import util
 
 # COMMAND ----------
 
@@ -55,7 +54,7 @@ MODE = dbutils.widgets.get("mode")
 # COMMAND ----------
 
 # Load current release version to version feature table written at end of script
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version
 
 # COMMAND ----------
 
