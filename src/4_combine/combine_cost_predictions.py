@@ -45,10 +45,8 @@ from dmlutils.building_upgrades.upgrades import (
 )
 from dmlutils.qa_utils import assert_unique_primary_key, check_for_null_values
 
-from src import util
-
 # Load current release version so that we can load the proper model number
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version
 
 # COMMAND ----------
 

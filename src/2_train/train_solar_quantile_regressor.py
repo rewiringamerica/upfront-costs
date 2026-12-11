@@ -34,7 +34,7 @@ from skpro.regression.multiquantile import MultipleQuantileRegressor
 from dmlutils import sparkdb
 
 # internal
-from src import modeling_util, util
+from src import modeling_util
 
 # COMMAND ----------
 
@@ -51,7 +51,7 @@ MODE = dbutils.widgets.get("mode")
 # COMMAND ----------
 
 # Load current release version to properly load training data and save model after training
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version
 
 # COMMAND ----------
 

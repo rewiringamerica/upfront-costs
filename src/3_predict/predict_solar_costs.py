@@ -37,8 +37,6 @@ from dmlutils.building_upgrades.upgrades import (
     national_building_metadata,
 )
 
-from src import util
-
 # COMMAND ----------
 
 dbutils.widgets.dropdown(
@@ -59,7 +57,7 @@ BUILDING_SET = dbutils.widgets.get("building_set")
 # COMMAND ----------
 
 # Load current release version so that we can load the proper model number
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version
 
 # COMMAND ----------
 

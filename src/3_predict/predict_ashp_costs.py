@@ -53,8 +53,6 @@ from dmlutils.building_upgrades.upgrades import (
     national_building_metadata,
 )
 
-from src import util
-
 # COMMAND ----------
 
 # DBTITLE 1,Widgets
@@ -81,7 +79,7 @@ ALL_UPGRADES_BY_ID = {upgrade.get("upgrade_id"): upgrade for upgrade in ALL_UPGR
 # COMMAND ----------
 
 # Load current release version so that we can load the proper model number
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version
 
 # COMMAND ----------
 
