@@ -42,9 +42,8 @@ from dmlutils import constants as C
 from dmlutils import data_cleaning_utils as dcutil
 from dmlutils import hashutils, sparkdb
 
-import src.geocoding_util as geocoding_util
 import src.globals as G
-import src.util as util
+from src import geocoding_util, util
 
 # COMMAND ----------
 
