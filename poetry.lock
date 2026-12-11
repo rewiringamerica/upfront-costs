@@ -2040,14 +2040,14 @@ reference = "rewiring-america-python-repo"
 
 [[package]]
 name = "dmlutils"
-version = "1.14.0a1"
+version = "1.14.1"
 description = "RA internal data and machine learning utilities."
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "dmlutils-1.14.0a1-py3-none-any.whl", hash = "sha256:e65321886e3f2c03886ccf67ed6ca8dd8ee605d9b396e52f95e5f2ab3a2632d1"},
-    {file = "dmlutils-1.14.0a1.tar.gz", hash = "sha256:c26b1e6b2c9a74b921cfcf7e89f95135f844ddbcb4170bb9ffcebc752744ffd2"},
+    {file = "dmlutils-1.14.1-py3-none-any.whl", hash = "sha256:3ad1fe2433c4252602597b81f3a1235c1a4cb0405c17ac0ececbbc990415bff8"},
+    {file = "dmlutils-1.14.1.tar.gz", hash = "sha256:4c6c255c56b3d7c097742dec24d371f4263ed4c765f52248044149b7204cde9b"},
 ]
 
 [package.dependencies]
@@ -11774,4 +11774,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.12"
-content-hash = "4dc9dccdde391d26a92d4f01f1aa2da61f36a96e6982d54b4e150b93c31d62b9"
+content-hash = "6bc1224fa7a86a29f8fc99d0a9c22c047b395df476987db756152e65e16b0a00"
