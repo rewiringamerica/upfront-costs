@@ -9,8 +9,7 @@
 # MAGIC level is anchored to the median main-service-panel upgrade cost in this [2024 presentation](https://homes.lbl.gov/sites/default/files/2024-04/BPA_NHPC24-Affordable%20Electrification_final.pdf) by LBNL & NREL,
 # MAGIC and scaled across amperage tiers by a relative cost multiplier derived from RSMeans residential electric
 # MAGIC service assemblies and cross-checked against industry cost guides (see `PANEL_AMPERAGE_COST_MULTIPLIERS`).
-# MAGIC - Wiring: take the difference in cost between projects replacing an electric resistance water
-# MAGIC heater and projects replacing a gas water heater in the TECH Clean CA data.
+# MAGIC - Wiring: based on third-party estimates.
 # MAGIC - Heat pump water heaters: take the median price of a heat pump water heater install that is not
 # MAGIC replacing electric resistance, then subtract the wiring cost.
 # MAGIC - EV L2 charger: the estimated cost of an L2 charger is drawn from 2025 cost projections in the [2019 ICCT EV Charging Cost study](https://theicct.org/wp-content/uploads/2021/06/ICCT_EV_Charging_Cost_20190813.pdf).
@@ -35,7 +34,7 @@ from functools import reduce
 
 import pyspark.sql.functions as F
 from pyspark.sql.functions import col
-from pyspark.sql.types import FloatType, StringType, StructField, StructType
+from pyspark.sql.types import DoubleType, FloatType, StringType, StructField, StructType
 
 from dmlutils import sparkdb
 from dmlutils.building_upgrades.upgrades import (
@@ -281,47 +280,40 @@ buildings_with_l2_costs = (
 
 # MAGIC %md
 # MAGIC ### Wiring
-# MAGIC From TECH Clean CA data. Comparing the cost of a heat pump water install when replacing electric resistance
-# MAGIC (no new circuit required) to replacing natural gas (new circuit required).
-# MAGIC
+# MAGIC Based on third-party estimates (see METHODOLOGY.md)
 
 # COMMAND ----------
 
-# display the number of ER samples used to create one half of
-# the comparison used to create this estimate
-print(
-    f"Number of samples: {upfront_cost_training_features.where((col('product_type') == 'Heat Pump Water Heater') & (col('previous_wh_fuel_type') == 'Electric Resistance')).count()}"
-)
+WIRING_COST_MEDIAN = 750.0
+WIRING_COST_20PERCENTILE = 500.0
+WIRING_COST_80PERCENTILE = 1000.0
+# Just placeholders, not used downstream
+WIRING_COST_25PERCENTILE = 550.0
+WIRING_COST_75PERCENTILE = 950.0
 
-# COMMAND ----------
-
-# display the number of natural gas samples used to create one half of
-# the comparison used to create this estimate
-print(
-    f"Number of samples: {upfront_cost_training_features.where((col('product_type') == 'Heat Pump Water Heater') & (col('previous_wh_fuel_type') == 'Natural Gas')).count()}"
-)
-
-# COMMAND ----------
-
-# get the quartile estimates of cost for heat pump water heater costs replacing gas vs. replacing electric resistance
-wiring_cost_data = get_percentiles(
-    df=(
-        upfront_cost_training_features.where(col("product_type") == "Heat Pump Water Heater").where(
-            col("previous_wh_fuel_type").isin("Natural Gas", "Electric Resistance")
-        )
+# Create a Spark DataFrame for wiring cost data with the specified schema and values
+wiring_upfront_cost = spark.createDataFrame(
+    [
+        (
+            WIRING_COST_MEDIAN,
+            WIRING_COST_20PERCENTILE,
+            WIRING_COST_25PERCENTILE,
+            WIRING_COST_75PERCENTILE,
+            WIRING_COST_80PERCENTILE,
+            "240V Circuit",
+        ),
+    ],
+    schema=StructType(
+        [
+            StructField("upfront_cost_median", DoubleType(), True),
+            StructField("upfront_cost_20percentile", DoubleType(), True),
+            StructField("upfront_cost_25percentile", DoubleType(), True),
+            StructField("upfront_cost_75percentile", DoubleType(), True),
+            StructField("upfront_cost_80percentile", DoubleType(), True),
+            StructField("appliance_option", StringType(), True),
+        ]
     ),
-    groupby_cols=["previous_wh_fuel_type"],
-    percentile_values=PERCENTILE_VALUES,
 )
-
-# switch to Pandas to transpose and take the difference between the gas and electric resistance costs
-wiring_cost_data_pd = wiring_cost_data.toPandas()
-wiring_cost_data_pd.sort_values(by="previous_wh_fuel_type", inplace=True)
-wiring_cost_data_pd.dropna(inplace=True)
-wiring_cost_data_pd = wiring_cost_data_pd.select_dtypes(include=["number"]).diff().dropna(axis=0)
-
-# pass back to Spark to create final dataframe
-wiring_upfront_cost = spark.createDataFrame(wiring_cost_data_pd).withColumn("appliance_option", F.lit("240V Circuit"))
 
 # COMMAND ----------
 
@@ -360,10 +352,8 @@ hpwh_upfront_cost_with_wiring = get_percentiles(
 # COMMAND ----------
 
 # Subtract median wiring upfront cost from HPWH cost estimates to get cost estimates without wiring
-wiring_cost_median = wiring_upfront_cost.collect()[0]["upfront_cost_median"]
-
 hpwh_upfront_cost = hpwh_upfront_cost_with_wiring.select(
-    [(col(c) - wiring_cost_median).alias(c) for c in hpwh_upfront_cost_with_wiring.columns]
+    [(col(c) - WIRING_COST_MEDIAN).alias(c) for c in hpwh_upfront_cost_with_wiring.columns]
 )
 
 # COMMAND ----------

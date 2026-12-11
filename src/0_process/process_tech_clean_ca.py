@@ -4,7 +4,7 @@
 # MAGIC # Process TECH Clean CA Pricing Data
 # MAGIC
 # MAGIC ### Goal
-# MAGIC Process pricing data from TECH Clean CA (most recent pull was March 19, 2024)
+# MAGIC Process pricing data from TECH Clean CA (most recent pull from TECH was 11/19/2026, at which point TECH had last updated its data 10/20/2026)
 # MAGIC for use in upfront cost model training.
 # MAGIC
 # MAGIC ### Process
@@ -13,7 +13,7 @@
 # MAGIC - Write to delta table
 # MAGIC
 # MAGIC ### Inputs
-# MAGIC - `raw / pricing / TECHWorkingDataset_Single-Family_2024-03-19.csv`
+# MAGIC - `raw.upfront_costs.tech_working_dataset_single_family_2026_10_20`
 # MAGIC
 # MAGIC ### Outputs
 # MAGIC - `processed.upfront_costs.techcleanca`
@@ -31,6 +31,12 @@ from pyspark.sql.types import StringType
 # internal
 from dmlutils import data_cleaning_utils as dcutil
 from dmlutils import hashutils, sparkdb
+from dmlutils.constants import (
+    HSPF_TO_HSPF2_DUCTED,
+    HSPF_TO_HSPF2_DUCTLESS,
+    SEER_TO_SEER2_DUCTED,
+    SEER_TO_SEER2_DUCTLESS,
+)
 
 import src.globals as G
 from src import util
@@ -49,24 +55,12 @@ RELEASE_VERSION = util.get_release_version()
 
 # COMMAND ----------
 
-# paths
-PRICING_RAW_DATA_FPATH = G.RAW_DATA_FPATH / "pricing"
-
-# COMMAND ----------
-
 # MAGIC %md ### Load Data
 
 # COMMAND ----------
 
 # read in TECH Clean CA data
-options = {"inferSchema": "true", "header": "true"}
-
-techcleanca_raw = (
-    spark.read.format("csv")
-    .options(**options)
-    .load(str(PRICING_RAW_DATA_FPATH / "TECHWorkingDataset_Single-Family_2024-03-19.csv"))
-)
-
+techcleanca_raw = spark.read.table("raw.upfront_costs.tech_working_dataset_single_family_2026_10_20")
 techcleanca = dcutil.clean_colnames(techcleanca_raw)
 
 # Nested geographies
@@ -83,10 +77,11 @@ column_renaming_dict = {
     "customer_county": "county",
     "customer_city": "city",
     "installation_start_date": "start_date",
-    "home_square_footage": "square_footage",
+    "installation_end_date": "end_date",
+    "total_living_floor_area_sq_ft": "square_footage",
     "total_project_cost_dollars": "project_cost_raw",
     "duct_replacement": "had_duct_replacement",
-    "panel_upgrade": "had_panel_upgrade",
+    "electrical_service_upgrade": "had_panel_upgrade",
 }
 
 cost_techcleanca = (
@@ -94,7 +89,8 @@ cost_techcleanca = (
     # Standardize column names
     .withColumnsRenamed(column_renaming_dict)
     # Fix formatting on start date column
-    .withColumn("start_date", F.to_timestamp("start_date", "yyyy-MM-dd HH:mm:ss"))
+    .withColumn("start_date", F.to_date("start_date", "M/d/yy"))
+    .withColumn("end_date", F.to_date("end_date", "M/d/yy"))
     # Add some additional columns
     .withColumn("state_geoid", F.lit("06"))
     .withColumn("program", F.lit("TECH Clean CA"))
@@ -108,8 +104,9 @@ cost_techcleanca = (
             F.lit("Heat Pump Water Heater"),
         ).otherwise(F.lit("Heat Pump HVAC")),
     )
-    .withColumn("year", F.year(F.to_date(F.col("start_date"), "yyyy-MM")))
-    .withColumn("month", F.col("start_date").substr(6, 2))
+    # NOTE: most HPWH projects have missing start dates, so use end date as a fallback
+    .withColumn("year", F.coalesce(F.year(F.col("start_date")), F.year(F.col("end_date"))))
+    .withColumn("month", F.coalesce(F.month(F.col("start_date")), F.month(F.col("end_date"))))
     # Handle one edge case where Huntington Beach Orange County is coded as "Huntington County"
     .withColumn(
         "county",
@@ -117,14 +114,33 @@ cost_techcleanca = (
     )
     # Create city_state combo
     .withColumn("city_state", F.concat(F.initcap(F.col("city")), F.lit(", "), F.lit("CA")))
+    # NOTE: some more modern projects use HSPF2/SEER2 in place of HSPF/SEER.
+    # Standardize to HSPF/SEER.
+    .withColumn(
+        "hspf_region_iv",
+        F.coalesce(
+            F.col("hspf_region_iv"),
+            F.when(F.col("ducted"), F.col("hspf2_region_iv") / HSPF_TO_HSPF2_DUCTED).when(
+                ~F.col("ducted"), F.col("hspf2_region_iv") / HSPF_TO_HSPF2_DUCTLESS
+            ),
+        ),
+    )
+    .withColumn(
+        "seer",
+        F.coalesce(
+            F.col("seer"),
+            F.when(F.col("ducted"), F.col("seer2") / SEER_TO_SEER2_DUCTED).when(
+                ~F.col("ducted"), F.col("seer2") / SEER_TO_SEER2_DUCTLESS
+            ),
+        ),
+    )
 )
 
 # Replace null values
 # Define values to replace with null
 values_to_replace = ["Removed during QA", "", " ", "Not provided"]
 
-# Replace the specified values with null for string column
-# s
+# Replace the specified values with null for string columns
 cost_techcleanca = cost_techcleanca.replace(
     values_to_replace,
     None,
