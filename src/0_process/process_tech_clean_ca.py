@@ -38,7 +38,6 @@ from dmlutils.constants import (
     SEER_TO_SEER2_DUCTLESS,
 )
 
-import src.globals as G
 from src import util
 
 # COMMAND ----------
