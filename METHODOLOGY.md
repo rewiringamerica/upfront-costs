@@ -18,7 +18,7 @@ We use three large ASHP installation datasets to estimate ASHP upfront costs:
 
 - [Massachusetts Residential Air-Source Heat Pump Program](https://www.masscec.com/public-records-requests) (scroll to “Clean Heating and Cooling Project Databases”) | 21,000 projects, including 3,500 whole-home heat pumps | 2014-2019
 - [Massachusetts Whole Home Pilot](https://www.masscec.com/public-records-requests) (scroll to “Clean Heating and Cooling Project Databases”) | 158 projects, all whole-home heat pumps | 2019-2021
-- [TECH Clean California](https://techcleanca.com/heat-pump-data/heat-pump-data-visuals/) | 20,000 projects, all whole-home heat pumps | 2021-2024 (more updated data is available, but our model currently only incorporates data through 2024)
+- [TECH Clean California](https://techcleanca.com/heat-pump-data/heat-pump-data-visuals/) | 50,000 projects, all whole-home heat pumps | 2023-2026 (more updated data may be available, but our model currently only incorporates data through fall 2026)
 
 For each project in the dataset, we adjust the cost to represent a present-day national average by correcting for inflation using a [Construction Price Index](https://fred.stlouisfed.org/series/PPIDCS) (since installations took place over the past decade) and correcting for location-specific materials & labor costs using RSMeans cost factors (since Massachusetts and California are relatively expensive markets). Based off this corrected data, we develop a quantile regression model that predicts ASHP cost given six pieces of information about a home. We used a quantile rather than a linear regression to capture the median project cost rather than the mean project cost, since the project cost distribution has a long upper tail.
 
@@ -70,14 +70,22 @@ This model is used to predict upfront costs for all single-family occupied homes
 
 ### Heat Pump Water Heaters (HPWHs)
 
-We use the [TECH Clean California](https://techcleanca.com/public-data/maps-and-graphs/) dataset, which has data from over 1,200 heat pump water heater installations, to estimate HPWH costs. Similar to the ASHP data, we adjust the cost of each project to represent a present-day national average by correcting for inflation and location-specific materials & labor costs. The main predictor of HPWH cost is whether the household switches from a fossil fuel water heater, which likely requires electrical work, or from an electric resistance water heater. We therefore separately calculate the median and quartile costs for households switching from fossil and for households switching from electric resistance.
+We use the [TECH Clean California](https://techcleanca.com/public-data/maps-and-graphs/) dataset, which has data from over 15,000 heat pump water heater installations, to estimate HPWH costs. Similar to the ASHP data, we adjust the cost of each project to represent a present-day national average by correcting for inflation and location-specific materials & labor costs. The main predictor of HPWH cost is whether the household switches from a fossil fuel water heater, which likely requires electrical work, or from an electric resistance water heater. We therefore separately calculate the median and quartile costs for households switching from fossil and for households switching from electric resistance.
 
 We subtract the circuit cost (see Panels & Wiring below) from the median and quartile costs for switching from a fossil fuel water heater to represent the cost of the water heater alone, without the cost of the circuit. We use this approach rather than directly reporting the cost of electric resistance replacement because the TECH Clean California dataset has many more datapoints from households switching from fossil fuel water heaters, so the distribution more accurately captures the range of costs that a household may experience when installing a HPWH.
 
-### Wiring
+### Wiring (Branch circuits)
 
-Wiring upfront costs are estimated as the difference in median upfront cost between TECH Clean CA projects replacing an electric resistance water
-heater and projects replacing a gas water heater. This assumes that every gas water heater replacement requires a new branch circuit (wiring), and every ER water heater replacement does not, and the only systematic difference in upfront cost between the two is attributable to the branch circuit.
+Electrifying an end use that has no dedicated 240V circuit requires adding a new dedicated branch circuit to it. We currently estimate a national median upfront cost of $750 [$500-$1,000] for labor and materials (excluding permitting/inspection costs to avoid double-counting downstream). This value is derived from third-party per-circuit price estimates:
+
+| Source | Figure | Notes | Published |
+| --- | --- | --- | --- |
+| [Homewyse](https://www.homewyse.com/services/cost_to_install_appliance_circuit.html) | $741 to $910 per appliance circuit | Sum of basic labor costs derived from BLS wage data and material costs from and retailer material pricing | 2026 |
+| [LBNL](https://www.energystar.gov/sites/default/files/asset/document/Reducing%20the%20Cost%20of%20Electrification%20with%20Alternatives%20to%20Electric%20Panel%20Upgrades.pdf) | $250 to $750 | | 2023 |
+| [Angi](https://www.angi.com/articles/cost-to-install-dedicated-circuit.htm) | Labor $550 to $970, materials $100 to $150 | Implies roughly $650 to $1,120 installed | 2026 |
+| [HomeGuide](https://homeguide.com/costs/cost-to-install-a-dedicated-circuit) | National avg near $750. 30A dryer or water heater $300 to $900, 50A range $400 to $1,200 | Labor 70 to 80% of the bill, hardware $80 to $300, permit $50 to $350 per project rather than per circuit | 2026 |
+
+The 2026 sources converge around $750 nationally, with an upper range around $1,000 and lower range around $250-600.
 
 ### Panel Upgrades
 
