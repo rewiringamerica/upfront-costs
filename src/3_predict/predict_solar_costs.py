@@ -57,7 +57,7 @@ BUILDING_SET = dbutils.widgets.get("building_set")
 # COMMAND ----------
 
 # Load current release version so that we can load the proper model number
-RELEASE_VERSION = sparkdb.get_release_version
+RELEASE_VERSION = sparkdb.get_release_version()
 
 # COMMAND ----------
 

@@ -77,7 +77,7 @@ ALL_UPGRADES_BY_ID = {upgrade.get("upgrade_id"): upgrade for upgrade in ALL_UPGR
 # COMMAND ----------
 
 # Load current release version to version feature table written at end of script
-RELEASE_VERSION = sparkdb.get_release_version
+RELEASE_VERSION = sparkdb.get_release_version()
 
 # COMMAND ----------
 

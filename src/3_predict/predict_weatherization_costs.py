@@ -62,7 +62,7 @@ dbutils.widgets.dropdown(
 BUILDING_SET = dbutils.widgets.get("building_set")
 
 # Load current release version
-RELEASE_VERSION = sparkdb.get_release_version
+RELEASE_VERSION = sparkdb.get_release_version()
 
 # COMMAND ----------
 

@@ -52,7 +52,7 @@ MODE = dbutils.widgets.get("mode")
 # COMMAND ----------
 
 # Load current release version to properly load training data and save model after training
-RELEASE_VERSION = sparkdb.get_release_version
+RELEASE_VERSION = sparkdb.get_release_version()
 
 # COMMAND ----------
 

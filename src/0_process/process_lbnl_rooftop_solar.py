@@ -42,7 +42,7 @@ dbutils.widgets.dropdown(
 MODE = dbutils.widgets.get("mode")
 
 # Load current release version to version feature table written at end of script
-RELEASE_VERSION = sparkdb.get_release_version
+RELEASE_VERSION = sparkdb.get_release_version()
 
 # COMMAND ----------
 

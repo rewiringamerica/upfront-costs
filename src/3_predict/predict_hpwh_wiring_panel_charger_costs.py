@@ -73,7 +73,7 @@ BUILDING_SET = dbutils.widgets.get("building_set")
 PERCENTILE_VALUES = [0.20, 0.25, 0.5, 0.75, 0.80]
 
 # Load current release version so that we can load the proper model number
-RELEASE_VERSION = sparkdb.get_release_version
+RELEASE_VERSION = sparkdb.get_release_version()
 
 # COMMAND ----------
 

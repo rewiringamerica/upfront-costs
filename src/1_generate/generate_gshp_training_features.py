@@ -52,7 +52,7 @@ RE_GEOCODE = eval(dbutils.widgets.get("re_geocode"))
 # COMMAND ----------
 
 # Load current release version to version feature table written at end of script
-RELEASE_VERSION = sparkdb.get_release_version
+RELEASE_VERSION = sparkdb.get_release_version()
 
 # Establish API Key
 GOOGLE_API_KEY = dbutils.secrets.get(scope="datascience", key="google_geocoding_api_key")
