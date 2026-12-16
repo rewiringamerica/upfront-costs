@@ -32,8 +32,6 @@ import requests
 
 from dmlutils import sparkdb
 
-from src import util
-
 # COMMAND ----------
 
 dbutils.widgets.dropdown(
@@ -42,7 +40,7 @@ dbutils.widgets.dropdown(
 MODE = dbutils.widgets.get("mode")
 
 # Load current release version so that we can load the proper model number
-RELEASE_VERSION = util.get_release_version()
+RELEASE_VERSION = sparkdb.get_release_version()
 
 # We need a ZappyRide API key to query EV cost data. It's a free service, but we still
 # want to hide the API key as best practice.

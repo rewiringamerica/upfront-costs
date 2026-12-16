@@ -33,7 +33,6 @@ upfront-costs/
 │   ├── 4_combine/               # Combine per-upgrade predictions into a single table
 │   ├── evaluate/                # Model evaluation notebooks
 │   ├── globals.py               # Shared paths and constants
-│   ├── util.py                  # General helpers
 │   ├── modeling_util.py         # ModelHelper class for training and prediction
 │   └── geocoding_util.py        # Geocode addresses to counties
 ├── tests/                       # Unit tests
