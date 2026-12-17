@@ -105,7 +105,7 @@ The full pipeline is defined as a Databricks Asset Bundle job in `resources/upfr
 1. Push your branch to GitHub. The dev job runs notebooks from whichever branch you have checked out locally when you deploy.
 2. If you have made changes to the project environment or required packages (see [Updating Requirements](#updating-requirements)), create a temporary local change (no need to commit) that points the job at your branch's requirements file:
    1. Check out your feature branch in your Databricks workspace Git folder (`Workspace/Repos/<your email>/upfront-costs`), and copy the path to the requirements file in that folder.
-   2. In databricks.yaml, change the requirements file destination to `/Workspace/Repos/<your email>/upfront-costs/requirements-db-15.4.txt`.
+   2. In `databricks.yml`, change the requirements file destination to `/Workspace/Repos/<your email>/upfront-costs/requirements-db-15.4.txt`.
 
       ```yaml
       requirements:
