@@ -11,21 +11,25 @@ resources:
             notebook_path: src/1_generate/generate_gshp_training_features
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: predict_range_dryer_costs
           notebook_task:
             notebook_path: src/3_predict/predict_range_dryer_costs
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: predict_weatherization_costs
           notebook_task:
             notebook_path: src/3_predict/predict_weatherization_costs
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: process_ev_data
           notebook_task:
             notebook_path: src/0_process/process_ev_data
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: predict_ev_costs
           depends_on:
             - task_key: process_ev_data
@@ -33,11 +37,13 @@ resources:
             notebook_path: src/3_predict/predict_ev_costs
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: process_lbnl_rooftop_solar
           notebook_task:
             notebook_path: src/0_process/process_lbnl_rooftop_solar
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: generate_solar_training_features
           depends_on:
             - task_key: process_lbnl_rooftop_solar
@@ -45,21 +51,25 @@ resources:
             notebook_path: src/1_generate/generate_solar_training_features
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: process_mass_saves_ashp
           notebook_task:
             notebook_path: src/0_process/process_mass_saves_ashp
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: process_mass_saves_wholehome
           notebook_task:
             notebook_path: src/0_process/process_mass_saves_wholehome
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: process_tech_clean_ca
           notebook_task:
             notebook_path: src/0_process/process_tech_clean_ca
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: generate_ashp_hpwh_training_features
           depends_on:
             - task_key: process_mass_saves_ashp
@@ -69,6 +79,7 @@ resources:
             notebook_path: src/1_generate/generate_ashp_hpwh_training_features
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: predict_hpwh_wiring_panel_charger_costs
           depends_on:
             - task_key: generate_ashp_hpwh_training_features
@@ -76,6 +87,7 @@ resources:
             notebook_path: src/3_predict/predict_hpwh_wiring_panel_charger_costs
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: train_ashp_quantile_regressor
           depends_on:
             - task_key: generate_ashp_hpwh_training_features
@@ -83,6 +95,7 @@ resources:
             notebook_path: src/2_train/train_ashp_quantile_regressor
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: predict_ashp_costs
           depends_on:
             - task_key: train_ashp_quantile_regressor
@@ -92,6 +105,7 @@ resources:
           job_cluster_key: Upfront-costs_job_cluster
           max_retries: 2
           min_retry_interval_millis: 30000
+          libraries: ${var.requirements}
         - task_key: train_gshp_xgboost_regressor
           depends_on:
             - task_key: generate_gshp_training_features
@@ -99,6 +113,7 @@ resources:
             notebook_path: src/2_train/train_gshp_xgboost_regressor
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: predict_gshp_costs
           depends_on:
             - task_key: train_gshp_xgboost_regressor
@@ -108,6 +123,7 @@ resources:
           job_cluster_key: Upfront-costs_job_cluster
           max_retries: 2
           min_retry_interval_millis: 30000
+          libraries: ${var.requirements}
         - task_key: train_solar_quantile_regressor
           depends_on:
             - task_key: generate_solar_training_features
@@ -115,6 +131,7 @@ resources:
             notebook_path: src/2_train/train_solar_quantile_regressor
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
         - task_key: predict_solar_costs
           depends_on:
             - task_key: train_solar_quantile_regressor
@@ -124,6 +141,7 @@ resources:
           job_cluster_key: Upfront-costs_job_cluster
           max_retries: 2
           min_retry_interval_millis: 30000
+          libraries: ${var.requirements}
         - task_key: combine_cost_predictions
           depends_on:
             - task_key: predict_weatherization_costs
@@ -137,6 +155,7 @@ resources:
             notebook_path: src/4_combine/combine_cost_predictions
             source: GIT
           job_cluster_key: Upfront-costs_job_cluster
+          libraries: ${var.requirements}
       job_clusters:
         - job_cluster_key: Upfront-costs_job_cluster
           new_cluster:
@@ -149,9 +168,6 @@ resources:
             node_type_id: n2-highmem-4
             spark_env_vars:
               PYSPARK_PYTHON: /databricks/python3/bin/python3
-            init_scripts:
-              - volumes:
-                  destination: /Volumes/dataops/upfront_costs/init_scripts/install-db-requirements.sh
             data_security_mode: DATA_SECURITY_MODE_DEDICATED
             runtime_engine: STANDARD
             kind: CLASSIC_PREVIEW
