@@ -141,7 +141,7 @@ resources:
         - job_cluster_key: Upfront-costs_job_cluster
           new_cluster:
             spark_version: 15.4.x-scala2.12
-            policy_id: 000FC00F52EACC61
+            policy_id: 000E9E8B8653CB2E
             gcp_attributes:
               google_service_account: datascience-dev@rewiring-america.iam.gserviceaccount.com
               availability: ON_DEMAND_GCP
@@ -149,9 +149,6 @@ resources:
             node_type_id: n2-highmem-4
             spark_env_vars:
               PYSPARK_PYTHON: /databricks/python3/bin/python3
-            init_scripts:
-              - volumes:
-                  destination: /Volumes/dataops/upfront_costs/init_scripts/install-db-requirements.sh
             data_security_mode: DATA_SECURITY_MODE_DEDICATED
             runtime_engine: STANDARD
             kind: CLASSIC_PREVIEW
